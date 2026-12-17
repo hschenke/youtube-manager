@@ -1,0 +1,198 @@
+"""End-to-end scan and apply orchestration pipelines."""
+
+import asyncio
+import logging
+import tempfile
+from pathlib import Path
+
+from src.audio_fetcher import download_audio, fetch_video_metadata
+from src.description import extract_existing_music, inject_music_credit
+from src.exceptions import MusicTaggerError
+from src.models import ApplySummary, ScanRow, TrackMatch, VideoItem
+from src.recognizer import DEFAULT_DELAY_SEC, ShazamRecognizer
+from src.validators import ensure_safe_path
+from src.youtube_client import YouTubeClient
+
+logger = logging.getLogger(__name__)
+
+LOCAL_MEDIA_EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".mp3", ".wav", ".m4a"})
+
+
+def _make_row(
+    video_id: str,
+    url: str,
+    title: str,
+    status: str,
+    *,
+    match: TrackMatch | None = None,
+    existing: str = "",
+    apply: str = "no",
+    notes: str = "",
+) -> ScanRow:
+    return ScanRow(
+        video_id=video_id,
+        url=url,
+        title=title,
+        status=status,
+        artist=match.artist if match else "",
+        track_title=match.title if match else "",
+        music_credit=match.credit if match else "",
+        sample_offset_sec=str(match.offset_sec) if match else "",
+        has_existing_music=bool(existing),
+        existing_music=existing,
+        apply=apply,
+        notes=notes,
+    )
+
+
+async def _scan_single_youtube_video(
+    video_id: str,
+    recognizer: ShazamRecognizer,
+    only_missing_music: bool,
+    delay_sec: float,
+    cookies_from_browser: str | None = None,
+    cookies_file: Path | None = None,
+) -> ScanRow:
+    item: VideoItem = fetch_video_metadata(video_id, cookies_from_browser, cookies_file)
+    existing = extract_existing_music(item.description) or ""
+    if existing and only_missing_music:
+        return _make_row(
+            item.video_id, item.url, item.title, "skipped_existing",
+            existing=existing, notes="Existing Music credit preserved",
+        )
+    with tempfile.TemporaryDirectory(prefix="yt_music_") as tmp:
+        work_dir = Path(tmp)
+        audio_path = download_audio(video_id, work_dir, cookies_from_browser, cookies_file)
+        match = await recognizer.recognize_audio_file(
+            audio_path, item.duration_sec, work_dir, delay_sec
+        )
+    if match is None:
+        return _make_row(
+            item.video_id, item.url, item.title, "no_match",
+            existing=existing, notes="No Shazam match found",
+        )
+    notes = "Matched via Shazam" if not existing else "Matched (existing credit present)"
+    return _make_row(
+        item.video_id, item.url, item.title, "matched",
+        match=match, existing=existing, apply="no" if existing else "yes", notes=notes,
+    )
+
+
+async def _scan_youtube_async(
+    video_ids: list[str],
+    recognizer: ShazamRecognizer,
+    only_missing_music: bool,
+    delay_sec: float,
+    cookies_from_browser: str | None = None,
+    cookies_file: Path | None = None,
+) -> list[ScanRow]:
+    rows: list[ScanRow] = []
+    for idx, video_id in enumerate(video_ids):
+        logger.info("Scanning video %d/%d: %s", idx + 1, len(video_ids), video_id)
+        try:
+            row = await _scan_single_youtube_video(
+                video_id, recognizer, only_missing_music,
+                delay_sec, cookies_from_browser, cookies_file,
+            )
+        except MusicTaggerError as exc:
+            logger.warning("Failed scanning %s: %s", video_id, exc)
+            url = f"https://www.youtube.com/watch?v={video_id}"
+            row = _make_row(video_id, url, "", "error", notes=str(exc)[:200])
+        rows.append(row)
+        if idx + 1 < len(video_ids) and delay_sec > 0:
+            await asyncio.sleep(delay_sec)
+    return rows
+
+
+def scan_youtube_videos(
+    video_ids: list[str], recognizer: ShazamRecognizer,
+    only_missing_music: bool = True, delay_sec: float = DEFAULT_DELAY_SEC,
+    cookies_from_browser: str | None = None, cookies_file: Path | None = None,
+) -> list[ScanRow]:
+    """Scan YouTube videos and return review rows."""
+    return asyncio.run(
+        _scan_youtube_async(
+            video_ids, recognizer, only_missing_music, delay_sec, cookies_from_browser, cookies_file
+        )
+    )
+
+
+async def _scan_one_local_file(
+    media_path: Path, directory: Path, recognizer: ShazamRecognizer, delay_sec: float
+) -> ScanRow:
+    safe_path = ensure_safe_path(media_path, directory)
+    try:
+        with tempfile.TemporaryDirectory(prefix="yt_local_") as tmp:
+            match = await recognizer.recognize_audio_file(
+                safe_path, None, Path(tmp), delay_sec=delay_sec
+            )
+        return _make_row(
+            "", str(safe_path), safe_path.stem, "matched" if match else "no_match",
+            match=match, notes="Local media file scan",
+        )
+    except MusicTaggerError as exc:
+        logger.warning("Failed scanning %s: %s", safe_path.name, exc)
+        return _make_row("", str(safe_path), safe_path.stem, "error", notes=str(exc)[:200])
+
+
+async def _scan_local_async(
+    directory: Path, recognizer: ShazamRecognizer, delay_sec: float
+) -> list[ScanRow]:
+    files = sorted(
+        p for p in directory.iterdir()
+        if p.is_file() and p.suffix.lower() in LOCAL_MEDIA_EXTENSIONS
+    )
+    rows: list[ScanRow] = []
+    for idx, media_path in enumerate(files):
+        logger.info("Scanning local file %d/%d: %s", idx + 1, len(files), media_path.name)
+        rows.append(await _scan_one_local_file(media_path, directory, recognizer, delay_sec))
+        if idx + 1 < len(files) and delay_sec > 0:
+            await asyncio.sleep(delay_sec)
+    return rows
+
+
+def scan_local_files(
+    directory: Path,
+    recognizer: ShazamRecognizer,
+    delay_sec: float = DEFAULT_DELAY_SEC,
+) -> list[ScanRow]:
+    """Scan local audio/video files in directory and return review rows."""
+    return asyncio.run(_scan_local_async(directory, recognizer, delay_sec))
+
+
+def _apply_single_row(row: ScanRow, yt_client: YouTubeClient, overwrite: bool) -> str:
+    try:
+        snippet = yt_client.get_video_snippet(row.video_id)
+        new_desc, changed = inject_music_credit(
+            str(snippet.get("description") or ""), row.music_credit, overwrite=overwrite
+        )
+        if not changed:
+            logger.info("Skipped %s: Music credit already present", row.video_id)
+            return "skipped"
+        yt_client.update_video_description(row.video_id, new_desc)
+        return "updated"
+    except MusicTaggerError as exc:
+        logger.warning("Update failed for %s: %s", row.video_id, exc)
+        return "failed"
+
+
+def apply_csv_updates(
+    rows: list[ScanRow],
+    yt_client: YouTubeClient | None,
+    execute: bool = False,
+    overwrite: bool = False,
+) -> ApplySummary:
+    """Apply approved Music credits from CSV rows (dry-run unless execute=True)."""
+    counts = {"updated": 0, "skipped": 0, "failed": 0}
+    for row in rows:
+        if row.apply.strip().lower() != "yes" or not row.music_credit.strip() or not row.video_id:
+            counts["skipped"] += 1
+            continue
+        if not execute:
+            logger.info("[DRY-RUN] %s -> Music: %s", row.video_id, row.music_credit)
+            counts["updated"] += 1
+            continue
+        if yt_client is None:
+            raise MusicTaggerError("YouTubeClient is required when execute=True")
+        counts[_apply_single_row(row, yt_client, overwrite)] += 1
+    return ApplySummary(total=len(rows), **counts)
