@@ -55,3 +55,64 @@ class ApplySummary:
     updated: int
     skipped: int
     failed: int
+
+
+@dataclass(frozen=True)
+class AuthStatus:
+    """Local OAuth credential and token readiness snapshot."""
+
+    client_secrets_path: str
+    client_secrets_exists: bool
+    token_path: str
+    token_exists: bool
+    token_valid: bool
+    token_expired: bool
+    has_refresh_token: bool
+
+
+@dataclass(frozen=True)
+class ChannelInfo:
+    """Basic metadata for the authenticated YouTube channel."""
+
+    channel_id: str
+    title: str
+    custom_url: str
+    uploads_playlist_id: str
+    video_count: int
+
+
+@dataclass(frozen=True)
+class ChannelVideo:
+    """Metadata and statistics for a video fetched from YouTube Data API."""
+
+    video_id: str
+    title: str
+    description: str
+    published_at: str
+    privacy_status: str
+    category_id: str
+    tags: tuple[str, ...]
+    duration_sec: int | None
+    view_count: int
+    like_count: int
+    comment_count: int
+    default_language: str | None = None
+    default_audio_language: str | None = None
+    is_short_candidate: bool = False
+
+    @property
+    def url(self) -> str:
+        """Return canonical YouTube watch URL."""
+        return f"https://www.youtube.com/watch?v={self.video_id}"
+
+
+@dataclass(frozen=True)
+class QuotaEstimate:
+    """Estimated YouTube Data API v3 quota usage for a batch action."""
+
+    operation: str
+    item_count: int
+    units_per_item: int
+    total_units: int
+    daily_limit: int
+    fits_daily_quota: bool

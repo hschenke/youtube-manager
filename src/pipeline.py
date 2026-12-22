@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from src.audio_fetcher import download_audio, fetch_video_metadata
+from src.backup import create_snippet_backup, estimate_quota
 from src.description import extract_existing_music, inject_music_credit
 from src.exceptions import YouTubeManagerError
 from src.models import ApplySummary, ScanRow, TrackMatch, VideoItem
@@ -19,39 +20,21 @@ LOCAL_MEDIA_EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".mp3", ".wav", ".m4
 
 
 def _make_row(
-    video_id: str,
-    url: str,
-    title: str,
-    status: str,
-    *,
-    match: TrackMatch | None = None,
-    existing: str = "",
-    apply: str = "no",
-    notes: str = "",
+    video_id: str, url: str, title: str, status: str, *,
+    match: TrackMatch | None = None, existing: str = "", apply: str = "no", notes: str = "",
 ) -> ScanRow:
     return ScanRow(
-        video_id=video_id,
-        url=url,
-        title=title,
-        status=status,
-        artist=match.artist if match else "",
-        track_title=match.title if match else "",
+        video_id=video_id, url=url, title=title, status=status,
+        artist=match.artist if match else "", track_title=match.title if match else "",
         music_credit=match.credit if match else "",
         sample_offset_sec=str(match.offset_sec) if match else "",
-        has_existing_music=bool(existing),
-        existing_music=existing,
-        apply=apply,
-        notes=notes,
+        has_existing_music=bool(existing), existing_music=existing, apply=apply, notes=notes,
     )
 
 
 async def _scan_single_youtube_video(
-    video_id: str,
-    recognizer: ShazamRecognizer,
-    only_missing_music: bool,
-    delay_sec: float,
-    cookies_from_browser: str | None = None,
-    cookies_file: Path | None = None,
+    video_id: str, recognizer: ShazamRecognizer, only_missing_music: bool, delay_sec: float,
+    cookies_from_browser: str | None = None, cookies_file: Path | None = None,
 ) -> ScanRow:
     item: VideoItem = fetch_video_metadata(video_id, cookies_from_browser, cookies_file)
     existing = extract_existing_music(item.description) or ""
@@ -152,47 +135,67 @@ async def _scan_local_async(
 
 
 def scan_local_files(
-    directory: Path,
-    recognizer: ShazamRecognizer,
-    delay_sec: float = DEFAULT_DELAY_SEC,
+    directory: Path, recognizer: ShazamRecognizer, delay_sec: float = DEFAULT_DELAY_SEC
 ) -> list[ScanRow]:
     """Scan local audio/video files in directory and return review rows."""
     return asyncio.run(_scan_local_async(directory, recognizer, delay_sec))
 
 
-def _apply_single_row(row: ScanRow, yt_client: YouTubeClient, overwrite: bool) -> str:
-    try:
-        snippet = yt_client.get_video_snippet(row.video_id)
-        new_desc, changed = inject_music_credit(
-            str(snippet.get("description") or ""), row.music_credit, overwrite=overwrite
-        )
+def _prepare_apply_batch(
+    candidates: list[ScanRow], yt_client: YouTubeClient, overwrite: bool
+) -> tuple[list[tuple[ScanRow, dict[str, object], str]], int, int]:
+    pending: list[tuple[ScanRow, dict[str, object], str]] = []
+    skipped = failed = 0
+    for row in candidates:
+        try:
+            snippet = yt_client.get_video_snippet(row.video_id)
+            new_desc, changed = inject_music_credit(
+                str(snippet.get("description") or ""), row.music_credit, overwrite=overwrite
+            )
+        except YouTubeManagerError as exc:
+            logger.warning("Read failed for %s: %s", row.video_id, exc)
+            failed += 1
+            continue
         if not changed:
             logger.info("Skipped %s: Music credit already present", row.video_id)
-            return "skipped"
-        yt_client.update_video_description(row.video_id, new_desc)
-        return "updated"
-    except YouTubeManagerError as exc:
-        logger.warning("Update failed for %s: %s", row.video_id, exc)
-        return "failed"
+            skipped += 1
+            continue
+        pending.append((row, snippet, new_desc))
+    return pending, skipped, failed
 
 
 def apply_csv_updates(
-    rows: list[ScanRow],
-    yt_client: YouTubeClient | None,
-    execute: bool = False,
-    overwrite: bool = False,
+    rows: list[ScanRow], yt_client: YouTubeClient | None,
+    execute: bool = False, overwrite: bool = False, backup_dir: Path | None = None,
 ) -> ApplySummary:
     """Apply approved Music credits from CSV rows (dry-run unless execute=True)."""
-    counts = {"updated": 0, "skipped": 0, "failed": 0}
-    for row in rows:
-        if row.apply.strip().lower() != "yes" or not row.music_credit.strip() or not row.video_id:
-            counts["skipped"] += 1
-            continue
-        if not execute:
+    candidates = [
+        r for r in rows
+        if r.apply.strip().lower() == "yes" and r.music_credit.strip() and r.video_id
+    ]
+    quota = estimate_quota("videos.update", len(candidates))
+    logger.info(
+        "Estimated write quota: %d units for %d videos (daily limit %d)",
+        quota.total_units, quota.item_count, quota.daily_limit,
+    )
+    skipped = len(rows) - len(candidates)
+    if not execute:
+        for row in candidates:
             logger.info("[DRY-RUN] %s -> Music: %s", row.video_id, row.music_credit)
-            counts["updated"] += 1
-            continue
-        if yt_client is None:
-            raise YouTubeManagerError("YouTubeClient is required when execute=True")
-        counts[_apply_single_row(row, yt_client, overwrite)] += 1
-    return ApplySummary(total=len(rows), **counts)
+        return ApplySummary(total=len(rows), updated=len(candidates), skipped=skipped, failed=0)
+    if yt_client is None:
+        raise YouTubeManagerError("YouTubeClient is required when execute=True")
+    pending, extra_skipped, failed = _prepare_apply_batch(candidates, yt_client, overwrite)
+    skipped += extra_skipped
+    if pending and backup_dir is not None:
+        records = [{"video_id": r.video_id, "snippet": sn} for r, sn, _ in pending]
+        create_snippet_backup(records, action="apply", backup_dir=backup_dir)
+    updated = 0
+    for row, _, new_desc in pending:
+        try:
+            yt_client.update_video_description(row.video_id, new_desc)
+            updated += 1
+        except YouTubeManagerError as exc:
+            logger.warning("Update failed for %s: %s", row.video_id, exc)
+            failed += 1
+    return ApplySummary(total=len(rows), updated=updated, skipped=skipped, failed=failed)

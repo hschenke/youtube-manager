@@ -7,6 +7,13 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from src.audio_fetcher import check_ffmpeg_available, list_video_ids_from_source
+from src.backup import DEFAULT_BACKUP_DIR
+from src.cli_commands import (
+    add_auth_parser,
+    add_inventory_parser,
+    handle_auth,
+    handle_inventory,
+)
 from src.exceptions import ValidationError, YouTubeManagerError
 from src.pipeline import apply_csv_updates, scan_local_files, scan_youtube_videos
 from src.recognizer import DEFAULT_DELAY_SEC, ShazamRecognizer
@@ -33,6 +40,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
     sub = parser.add_subparsers(dest="command", required=True)
+    add_auth_parser(sub)
+    add_inventory_parser(sub)
     _add_scan_parser(sub)
     _add_apply_parser(sub)
     return parser
@@ -75,6 +84,12 @@ def _add_apply_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     )
     apply_p.add_argument(
         "--overwrite", action="store_true", help="Overwrite existing Music credits"
+    )
+    apply_p.add_argument(
+        "--backup-dir",
+        type=Path,
+        default=DEFAULT_BACKUP_DIR,
+        help="Directory for pre-write JSON snippet backups",
     )
     apply_p.add_argument("--client-secrets", type=Path, default=None, help="OAuth client JSON")
     apply_p.add_argument("--token-file", type=Path, default=None, help="OAuth token cache JSON")
@@ -133,7 +148,13 @@ def _handle_apply(args: argparse.Namespace) -> int:
         if args.execute
         else None
     )
-    summary = apply_csv_updates(rows, yt_client, execute=args.execute, overwrite=args.overwrite)
+    summary = apply_csv_updates(
+        rows,
+        yt_client,
+        execute=args.execute,
+        overwrite=args.overwrite,
+        backup_dir=args.backup_dir,
+    )
     mode = "EXECUTE" if args.execute else "DRY-RUN"
     logger.info(
         "[%s] total=%d updated=%d skipped=%d failed=%d",
@@ -153,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _configure_logging(args.verbose)
     try:
+        if args.command == "auth":
+            return handle_auth(args)
+        if args.command == "inventory":
+            return handle_inventory(args)
         if args.command == "scan":
             return _handle_scan(args)
         if args.command == "apply":

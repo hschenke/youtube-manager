@@ -17,7 +17,24 @@ uv pip install -e ".[dev]"
 
 ## Quickstart
 
-### 1. Scan 2-3 videos (dry-run export to CSV)
+### 0. One-time OAuth setup (`auth`)
+
+Create a free Google Cloud project, enable **YouTube Data API v3**, configure an OAuth consent screen (External, add your Google account as a Test User), create an OAuth Client ID of type **Desktop App**, and save the downloaded JSON as `client_secret.json` in the project root (or set `YT_CLIENT_SECRETS` in `.env`).
+
+```powershell
+.venv\Scripts\youtube-manager.exe auth --status
+.venv\Scripts\youtube-manager.exe auth
+```
+
+### 1. Export full channel inventory (`inventory`)
+
+Fetch all uploaded videos and statistics directly via YouTube Data API v3 and save a UTF-8 JSON snapshot (and optional CSV):
+
+```powershell
+.venv\Scripts\youtube-manager.exe inventory --csv backups\channel_inventory.csv
+```
+
+### 2. Scan 2-3 videos (dry-run export to CSV)
 
 ```powershell
 .venv\Scripts\youtube-manager.exe scan --videos 1ZKQDTvFBZ4 --output music_matches.csv
@@ -42,11 +59,11 @@ Or scan local video/audio files:
 .venv\Scripts\youtube-manager.exe scan --local-dir "D:\Videos\Raw" --output local_matches.csv
 ```
 
-### 2. Review `music_matches.csv`
+### 3. Review `music_matches.csv`
 
 Open `music_matches.csv`. Only rows with `apply = yes` and a non-empty `music_credit` will be updated. You can edit `music_credit` or toggle `apply` to `no`/`yes` before applying.
 
-### 3. Dry-run and execute YouTube description updates
+### 4. Dry-run and execute YouTube description updates
 
 Preview changes without touching YouTube:
 
@@ -59,6 +76,8 @@ To apply updates live (`--execute`), create a free Google Cloud OAuth Desktop cl
 ```powershell
 .venv\Scripts\youtube-manager.exe apply --input music_matches.csv --execute
 ```
+
+Before any live write, original snippets are automatically saved to `backups/<timestamp>_apply.json` (UTF-8 without BOM; `backups/` is git-ignored).
 
 Only the `Music:` block is filled (using `Artist - Title`); existing playlist links, maps, chapters, hashtags, and channel handles remain untouched.
 
