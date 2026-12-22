@@ -16,6 +16,7 @@ from src.cli_commands import (
     handle_clean,
     handle_inventory,
 )
+from src.cli_prune import add_prune_shorts_parser, handle_prune_shorts
 from src.exceptions import ValidationError, YouTubeManagerError
 from src.pipeline import apply_csv_updates, scan_local_files, scan_youtube_videos
 from src.recognizer import DEFAULT_DELAY_SEC, ShazamRecognizer
@@ -45,6 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_auth_parser(sub)
     add_inventory_parser(sub)
     add_clean_parser(sub)
+    add_prune_shorts_parser(sub)
     _add_scan_parser(sub)
     _add_apply_parser(sub)
     return parser
@@ -183,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
             return handle_inventory(args)
         if args.command == "clean":
             return handle_clean(args)
+        if args.command == "prune-shorts":
+            return handle_prune_shorts(args)
         if args.command == "scan":
             return _handle_scan(args)
         if args.command == "apply":

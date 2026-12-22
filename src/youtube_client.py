@@ -85,8 +85,9 @@ class YouTubeClient:
         )
 
     def list_playlist_video_ids(self, playlist_id: str, limit: int | None = None) -> list[str]:
-        """Paginate through playlistItems.list and return video IDs."""
+        """Paginate through playlistItems.list and return deduplicated video IDs."""
         video_ids: list[str] = []
+        seen: set[str] = set()
         page_token: str | None = None
         while limit is None or len(video_ids) < limit:
             page_size = (
@@ -96,22 +97,18 @@ class YouTubeClient:
             )
             try:
                 response = (
-                    self._get_service()
-                    .playlistItems()
-                    .list(
-                        part="contentDetails",
-                        playlistId=playlist_id,
-                        maxResults=page_size,
-                        pageToken=page_token,
-                    )
-                    .execute()
+                    self._get_service().playlistItems().list(
+                        part="contentDetails", playlistId=playlist_id,
+                        maxResults=page_size, pageToken=page_token,
+                    ).execute()
                 )
             except HttpError as exc:
                 raise YouTubeApiError(f"Playlist listing failed for {playlist_id}: {exc}") from exc
             for entry in response.get("items") or []:
-                vid = (entry.get("contentDetails") or {}).get("videoId")
-                if vid:
-                    video_ids.append(str(vid))
+                vid = str((entry.get("contentDetails") or {}).get("videoId") or "")
+                if vid and vid not in seen:
+                    seen.add(vid)
+                    video_ids.append(vid)
             page_token = response.get("nextPageToken")
             if not page_token:
                 break
@@ -191,3 +188,11 @@ class YouTubeClient:
         """Update only snippet.description while preserving all other snippet fields."""
         self.update_video_snippet(video_id, description=new_description)
         logger.info("Updated description on YouTube for %s", video_id)
+
+    def delete_video(self, video_id: str) -> None:
+        """Permanently delete a YouTube video by ID via YouTube Data API."""
+        try:
+            self._get_service().videos().delete(id=video_id).execute()
+        except HttpError as exc:
+            raise YouTubeApiError(f"YouTube API delete failed for {video_id}: {exc}") from exc
+        logger.info("Deleted video on YouTube: %s", video_id)

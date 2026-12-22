@@ -184,3 +184,17 @@ def load_inventory_json(input_path: Path) -> list[ChannelVideo]:
         )
         for item in raw_videos
     ]
+
+
+def load_inventory_channel_id(input_path: Path) -> str | None:
+    """Return channel_id stored in an exported inventory JSON file, if present."""
+    if not input_path.is_file():
+        return None
+    try:
+        payload = json.loads(input_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    channel = payload.get("channel")
+    if isinstance(channel, dict) and channel.get("channel_id"):
+        return str(channel["channel_id"])
+    return None

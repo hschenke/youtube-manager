@@ -9,6 +9,7 @@ from src.exceptions import ValidationError
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
 CHANNEL_HANDLE_RE = re.compile(r"^@[A-Za-z0-9._-]{3,50}$")
+CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 ALLOWED_BROWSERS = frozenset({"chrome", "edge", "firefox", "brave", "opera", "vivaldi"})
 
 YOUTUBE_HOSTS = frozenset(
@@ -76,6 +77,19 @@ def build_watch_url(video_id: str) -> str:
     """Build a canonical YouTube watch URL from a validated video ID."""
     clean_id = parse_video_id(video_id)
     return f"https://www.youtube.com/watch?v={clean_id}"
+
+
+def parse_channel_id(raw: str) -> str:
+    """Validate a canonical 24-character YouTube channel ID (UC...)."""
+    value = raw.strip()
+    if not CHANNEL_ID_RE.fullmatch(value):
+        raise ValidationError(f"Invalid YouTube channel ID: {raw}")
+    return value
+
+
+def build_channel_shorts_url(channel_id: str) -> str:
+    """Build the official YouTube Shorts tab URL for a channel ID."""
+    return f"https://www.youtube.com/channel/{parse_channel_id(channel_id)}/shorts"
 
 
 def ensure_safe_path(path: Path, base_dir: Path) -> Path:

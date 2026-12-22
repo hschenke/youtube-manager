@@ -48,7 +48,16 @@ Execute live (automatically writes a pre-write backup to `backups/<timestamp>_cl
 .venv\Scripts\youtube-manager.exe clean --from-inventory backups\inventory.json --privacy public --field description --preset branding --execute
 ```
 
-### 3. Scan 2-3 videos (dry-run export to CSV)
+### 3. Prune verified low-view Shorts (`prune-shorts`)
+
+Verifies official Shorts via the channel `/shorts` tab (0 API quota, protects regular 16:9 videos under 60s), previews matches by default, and writes a pre-delete JSON backup before deleting with `--execute`:
+
+```powershell
+.venv\Scripts\youtube-manager.exe prune-shorts --from-inventory backups\inventory.json --max-views 99
+.venv\Scripts\youtube-manager.exe prune-shorts --from-inventory backups\inventory.json --max-views 99 --execute
+```
+
+### 4. Scan 2-3 videos (dry-run export to CSV)
 
 ```powershell
 .venv\Scripts\youtube-manager.exe scan --videos 1ZKQDTvFBZ4 --output music_matches.csv

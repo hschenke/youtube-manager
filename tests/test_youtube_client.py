@@ -41,6 +41,7 @@ class _FakePlaylistItemsResource:
                     "items": [
                         {"contentDetails": {"videoId": "vid00000001"}},
                         {"contentDetails": {"videoId": "vid00000002"}},
+                        {"contentDetails": {"videoId": "vid00000001"}},
                     ],
                     "nextPageToken": "page2",
                 }
@@ -94,6 +95,11 @@ class _FakeVideosResource:
     def update(self, **kwargs: Any) -> _FakeRequest:
         self.update_body = kwargs["body"]
         return _FakeRequest(kwargs["body"])
+
+    def delete(self, **kwargs: Any) -> _FakeRequest:
+        self.deleted_ids = getattr(self, "deleted_ids", [])
+        self.deleted_ids.append(kwargs["id"])
+        return _FakeRequest({})
 
 
 class _FakeService:
@@ -174,3 +180,9 @@ def test_update_video_snippet_preserves_mutable_and_strips_readonly(tmp_path: Pa
         "defaultLanguage": "en",
     }
     assert service.videos_res.update_body == {"id": "vid00000001", "snippet": updated}
+
+
+def test_delete_video_calls_api(tmp_path: Path) -> None:
+    client, service = _client_with_fake_service(tmp_path)
+    client.delete_video("vid00000001")
+    assert service.videos_res.deleted_ids == ["vid00000001"]
