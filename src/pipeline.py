@@ -7,7 +7,7 @@ from pathlib import Path
 
 from src.audio_fetcher import download_audio, fetch_video_metadata
 from src.description import extract_existing_music, inject_music_credit
-from src.exceptions import MusicTaggerError
+from src.exceptions import YouTubeManagerError
 from src.models import ApplySummary, ScanRow, TrackMatch, VideoItem
 from src.recognizer import DEFAULT_DELAY_SEC, ShazamRecognizer
 from src.validators import ensure_safe_path
@@ -60,7 +60,7 @@ async def _scan_single_youtube_video(
             item.video_id, item.url, item.title, "skipped_existing",
             existing=existing, notes="Existing Music credit preserved",
         )
-    with tempfile.TemporaryDirectory(prefix="yt_music_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="yt_manager_") as tmp:
         work_dir = Path(tmp)
         audio_path = download_audio(video_id, work_dir, cookies_from_browser, cookies_file)
         match = await recognizer.recognize_audio_file(
@@ -94,7 +94,7 @@ async def _scan_youtube_async(
                 video_id, recognizer, only_missing_music,
                 delay_sec, cookies_from_browser, cookies_file,
             )
-        except MusicTaggerError as exc:
+        except YouTubeManagerError as exc:
             logger.warning("Failed scanning %s: %s", video_id, exc)
             url = f"https://www.youtube.com/watch?v={video_id}"
             row = _make_row(video_id, url, "", "error", notes=str(exc)[:200])
@@ -130,7 +130,7 @@ async def _scan_one_local_file(
             "", str(safe_path), safe_path.stem, "matched" if match else "no_match",
             match=match, notes="Local media file scan",
         )
-    except MusicTaggerError as exc:
+    except YouTubeManagerError as exc:
         logger.warning("Failed scanning %s: %s", safe_path.name, exc)
         return _make_row("", str(safe_path), safe_path.stem, "error", notes=str(exc)[:200])
 
@@ -171,7 +171,7 @@ def _apply_single_row(row: ScanRow, yt_client: YouTubeClient, overwrite: bool) -
             return "skipped"
         yt_client.update_video_description(row.video_id, new_desc)
         return "updated"
-    except MusicTaggerError as exc:
+    except YouTubeManagerError as exc:
         logger.warning("Update failed for %s: %s", row.video_id, exc)
         return "failed"
 
@@ -193,6 +193,6 @@ def apply_csv_updates(
             counts["updated"] += 1
             continue
         if yt_client is None:
-            raise MusicTaggerError("YouTubeClient is required when execute=True")
+            raise YouTubeManagerError("YouTubeClient is required when execute=True")
         counts[_apply_single_row(row, yt_client, overwrite)] += 1
     return ApplySummary(total=len(rows), **counts)

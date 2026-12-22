@@ -1,4 +1,4 @@
-"""Command-line interface for yt-music-tagger."""
+"""Command-line interface for youtube-manager."""
 
 import argparse
 import logging
@@ -7,7 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from src.audio_fetcher import check_ffmpeg_available, list_video_ids_from_source
-from src.exceptions import MusicTaggerError, ValidationError
+from src.exceptions import ValidationError, YouTubeManagerError
 from src.pipeline import apply_csv_updates, scan_local_files, scan_youtube_videos
 from src.recognizer import DEFAULT_DELAY_SEC, ShazamRecognizer
 from src.storage import read_scan_rows, write_scan_rows
@@ -28,7 +28,7 @@ def _configure_logging(verbose: bool) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="yt-music-tagger",
+        prog="youtube-manager",
         description="Recognize music in YouTube videos and update descriptions for free.",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "apply":
             return _handle_apply(args)
         return 1
-    except MusicTaggerError as exc:
+    except YouTubeManagerError as exc:
         logger.error("Aborted: %s", exc)
         return 1
 

@@ -3,9 +3,9 @@ requires = ["setuptools>=69.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "yt-music-tagger"
+name = "youtube-manager"
 dynamic = ["version"]
-description = "Free CLI and reusable library for recognizing music in YouTube videos and tagging descriptions."
+description = "Free CLI and reusable library for managing YouTube videos, recognizing music, and updating descriptions."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -24,7 +24,7 @@ dev = [
 ]
 
 [project.scripts]
-yt-music-tagger = "src.cli:main"
+youtube-manager = "src.cli:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "src.__version__.__version__"}

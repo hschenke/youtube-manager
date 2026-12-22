@@ -1,4 +1,4 @@
-"""Immutable data models for yt-music-tagger."""
+"""Immutable data models for youtube-manager."""
 
 from dataclasses import dataclass
 

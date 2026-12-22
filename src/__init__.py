@@ -1,4 +1,4 @@
-"""Public library exports for yt-music-tagger."""
+"""Public library exports for youtube-manager."""
 
 from src.__version__ import __version__
 from src.description import extract_existing_music, inject_music_credit
