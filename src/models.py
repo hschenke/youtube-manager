@@ -116,3 +116,29 @@ class QuotaEstimate:
     total_units: int
     daily_limit: int
     fits_daily_quota: bool
+
+
+@dataclass(frozen=True)
+class CleanChange:
+    """Planned title and/or description cleanup change for one video."""
+
+    video_id: str
+    old_title: str
+    new_title: str
+    old_description: str
+    new_description: str
+
+    @property
+    def title_changed(self) -> bool:
+        """Return True when title differs."""
+        return self.old_title != self.new_title
+
+    @property
+    def description_changed(self) -> bool:
+        """Return True when description differs."""
+        return self.old_description != self.new_description
+
+    @property
+    def changed(self) -> bool:
+        """Return True when either title or description differs."""
+        return self.title_changed or self.description_changed

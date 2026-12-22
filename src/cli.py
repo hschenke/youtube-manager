@@ -10,8 +10,10 @@ from src.audio_fetcher import check_ffmpeg_available, list_video_ids_from_source
 from src.backup import DEFAULT_BACKUP_DIR
 from src.cli_commands import (
     add_auth_parser,
+    add_clean_parser,
     add_inventory_parser,
     handle_auth,
+    handle_clean,
     handle_inventory,
 )
 from src.exceptions import ValidationError, YouTubeManagerError
@@ -42,6 +44,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     add_auth_parser(sub)
     add_inventory_parser(sub)
+    add_clean_parser(sub)
     _add_scan_parser(sub)
     _add_apply_parser(sub)
     return parser
@@ -178,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
             return handle_auth(args)
         if args.command == "inventory":
             return handle_inventory(args)
+        if args.command == "clean":
+            return handle_clean(args)
         if args.command == "scan":
             return _handle_scan(args)
         if args.command == "apply":

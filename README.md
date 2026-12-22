@@ -34,7 +34,21 @@ Fetch all uploaded videos and statistics directly via YouTube Data API v3 and sa
 .venv\Scripts\youtube-manager.exe inventory --csv backups\channel_inventory.csv
 ```
 
-### 2. Scan 2-3 videos (dry-run export to CSV)
+### 2. Clean legacy branding or custom regex (`clean`)
+
+Preview changes offline from an inventory export (dry-run is the default; `--preset branding` removes `@holgithegreat`, `#holgithegreat`, `@holgisnet`, and `Holgi` while preserving `Holli`):
+
+```powershell
+.venv\Scripts\youtube-manager.exe clean --from-inventory backups\inventory.json --privacy public --field description --preset branding --show-diffs 5
+```
+
+Execute live (automatically writes a pre-write backup to `backups/<timestamp>_clean.json`):
+
+```powershell
+.venv\Scripts\youtube-manager.exe clean --from-inventory backups\inventory.json --privacy public --field description --preset branding --execute
+```
+
+### 3. Scan 2-3 videos (dry-run export to CSV)
 
 ```powershell
 .venv\Scripts\youtube-manager.exe scan --videos 1ZKQDTvFBZ4 --output music_matches.csv

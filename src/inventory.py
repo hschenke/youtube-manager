@@ -1,6 +1,7 @@
 """Channel inventory parsing, filtering, and UTF-8 export helpers."""
 
 import csv
+import json
 import re
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -151,3 +152,35 @@ def write_inventory_csv(output_path: Path, videos: list[ChannelVideo]) -> Path:
                 }
             )
     return output_path.resolve()
+
+
+def load_inventory_json(input_path: Path) -> list[ChannelVideo]:
+    """Load ChannelVideo entries from a previously exported inventory JSON file."""
+    if not input_path.is_file():
+        raise ValidationError(f"Inventory JSON file not found: {input_path}")
+    try:
+        payload = json.loads(input_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValidationError(f"Could not read inventory JSON {input_path}: {exc}") from exc
+    raw_videos = payload.get("videos")
+    if not isinstance(raw_videos, list):
+        raise ValidationError(f"Inventory JSON missing 'videos' list: {input_path}")
+    return [
+        ChannelVideo(
+            video_id=str(item.get("video_id") or ""),
+            title=str(item.get("title") or ""),
+            description=str(item.get("description") or ""),
+            published_at=str(item.get("published_at") or ""),
+            privacy_status=str(item.get("privacy_status") or "unknown"),
+            category_id=str(item.get("category_id") or ""),
+            tags=tuple(str(tag) for tag in (item.get("tags") or ())),
+            duration_sec=item.get("duration_sec"),
+            view_count=_safe_int(item.get("view_count")),
+            like_count=_safe_int(item.get("like_count")),
+            comment_count=_safe_int(item.get("comment_count")),
+            default_language=item.get("default_language"),
+            default_audio_language=item.get("default_audio_language"),
+            is_short_candidate=bool(item.get("is_short_candidate", False)),
+        )
+        for item in raw_videos
+    ]

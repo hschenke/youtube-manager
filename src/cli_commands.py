@@ -6,7 +6,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from src.backup import DEFAULT_BACKUP_DIR
-from src.inventory import filter_videos, write_inventory_csv, write_inventory_json
+from src.cleaner import apply_clean_changes, plan_clean_changes
+from src.inventory import (
+    filter_videos,
+    load_inventory_json,
+    write_inventory_csv,
+    write_inventory_json,
+)
 from src.youtube_client import YouTubeClient
 
 logger = logging.getLogger(__name__)
@@ -104,3 +110,77 @@ def handle_inventory(args: argparse.Namespace) -> int:
         saved_csv = write_inventory_csv(args.csv, filtered)
         logger.info("Inventory CSV exported: %s", saved_csv)
     return 0
+
+
+def add_clean_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register the clean subcommand for branding or regex batch cleanup."""
+    clean_p = sub.add_parser("clean", help="Clean titles/descriptions with dry-run diff and backup")
+    clean_p.add_argument(
+        "--from-inventory", type=Path, default=None, help="Load videos from local inventory JSON"
+    )
+    clean_p.add_argument(
+        "--privacy",
+        choices=("all", "public", "unlisted", "private"),
+        default="public",
+        help="Filter videos by privacy status (default: public)",
+    )
+    clean_p.add_argument(
+        "--field",
+        choices=("description", "title", "both"),
+        default="description",
+        help="Which field(s) to clean",
+    )
+    rule_group = clean_p.add_mutually_exclusive_group(required=True)
+    rule_group.add_argument(
+        "--preset", choices=("branding",), help="Remove legacy handles/Holgi (keeps Holli)"
+    )
+    rule_group.add_argument("--pattern", help="Custom regex pattern to replace")
+    clean_p.add_argument("--replacement", default="", help="Replacement string for --pattern")
+    clean_p.add_argument(
+        "--case-sensitive", action="store_true", help="Match --pattern case-sensitively"
+    )
+    clean_p.add_argument("--limit", type=int, default=None, help="Max planned updates to process")
+    clean_p.add_argument("--show-diffs", type=int, default=5, help="Max unified diffs to preview")
+    clean_p.add_argument(
+        "--backup-dir", type=Path, default=DEFAULT_BACKUP_DIR, help="Pre-write JSON backup dir"
+    )
+    clean_p.add_argument(
+        "--execute", action="store_true", help="Apply live updates to YouTube (default: dry-run)"
+    )
+    _add_oauth_args(clean_p)
+
+
+def handle_clean(args: argparse.Namespace) -> int:
+    """Preview or execute branding/regex cleanup across channel videos."""
+    client: YouTubeClient | None = None
+    if args.from_inventory is not None:
+        videos = load_inventory_json(args.from_inventory)
+    else:
+        client = YouTubeClient(client_secrets_path=args.client_secrets, token_path=args.token_file)
+        _, videos = client.list_channel_videos()
+    filtered = filter_videos(videos, privacy=args.privacy)
+    changes = plan_clean_changes(
+        filtered,
+        field=args.field,
+        preset=args.preset,
+        pattern=args.pattern,
+        replacement=args.replacement,
+        ignore_case=not args.case_sensitive,
+    )
+    if args.limit is not None and args.limit >= 0:
+        changes = changes[: args.limit]
+    if args.execute and client is None:
+        client = YouTubeClient(client_secrets_path=args.client_secrets, token_path=args.token_file)
+    summary = apply_clean_changes(
+        changes,
+        client,
+        execute=args.execute,
+        backup_dir=args.backup_dir,
+        max_diff_preview=args.show_diffs,
+    )
+    mode = "EXECUTE" if args.execute else "DRY-RUN"
+    logger.info(
+        "[%s] clean total=%d updated=%d skipped=%d failed=%d",
+        mode, summary.total, summary.updated, summary.skipped, summary.failed,
+    )
+    return 1 if summary.failed > 0 else 0
