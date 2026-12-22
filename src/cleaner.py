@@ -11,6 +11,7 @@ from src.backup import (
     estimate_quota,
     format_unified_diff,
 )
+from src.description import normalize_music_header
 from src.exceptions import ValidationError, YouTubeManagerError
 from src.models import ApplySummary, ChannelVideo, CleanChange
 from src.youtube_client import YouTubeClient
@@ -83,8 +84,8 @@ def clean_branding_title(title: str) -> str:
 
 
 def _transform_pair(
-    video: ChannelVideo, *, field: str, preset: str | None,
-    pattern: str | None, replacement: str, ignore_case: bool,
+    video: ChannelVideo, *, field: str, preset: str | None, pattern: str | None,
+    replacement: str, ignore_case: bool, normalize_music: bool = False,
 ) -> CleanChange:
     old_title, new_title = video.title, video.title
     old_desc, new_desc = video.description, video.description
@@ -100,12 +101,15 @@ def _transform_pair(
             if preset == "branding"
             else clean_text_regex(old_desc, pattern or "", replacement, ignore_case=ignore_case)
         )
+        if normalize_music:
+            new_desc, _ = normalize_music_header(new_desc)
     return CleanChange(video.video_id, old_title, new_title, old_desc, new_desc)
 
 
 def plan_clean_changes(
     videos: list[ChannelVideo], *, field: str = "description", preset: str | None = None,
     pattern: str | None = None, replacement: str = "", ignore_case: bool = True,
+    normalize_music: bool = False,
 ) -> list[CleanChange]:
     """Compute CleanChange entries for all videos whose target field(s) would change."""
     if field not in ALLOWED_CLEAN_FIELDS:
@@ -118,7 +122,7 @@ def plan_clean_changes(
     changes = [
         _transform_pair(
             video, field=field, preset=preset, pattern=pattern,
-            replacement=replacement, ignore_case=ignore_case,
+            replacement=replacement, ignore_case=ignore_case, normalize_music=normalize_music,
         )
         for video in videos
     ]

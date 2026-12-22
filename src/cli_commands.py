@@ -139,6 +139,11 @@ def add_clean_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     clean_p.add_argument(
         "--case-sensitive", action="store_true", help="Match --pattern case-sensitively"
     )
+    clean_p.add_argument(
+        "--normalize-music",
+        action="store_true",
+        help="Also normalize existing Music: headers to '🎵 Music: Artist - Title'",
+    )
     clean_p.add_argument("--limit", type=int, default=None, help="Max planned updates to process")
     clean_p.add_argument("--show-diffs", type=int, default=5, help="Max unified diffs to preview")
     clean_p.add_argument(
@@ -166,6 +171,7 @@ def handle_clean(args: argparse.Namespace) -> int:
         pattern=args.pattern,
         replacement=args.replacement,
         ignore_case=not args.case_sensitive,
+        normalize_music=args.normalize_music,
     )
     if args.limit is not None and args.limit >= 0:
         changes = changes[: args.limit]

@@ -87,7 +87,7 @@ def test_apply_dry_run_and_execute_isolation() -> None:
     assert live.updated == 1
     assert live.skipped == 1
     assert live.failed == 1
-    assert "Music:\nArtist 1 - Song 1" in fake.updated["1ZKQDTvFBZ4"]
+    assert "🎵 Music: Artist 1 - Song 1" in fake.updated["1ZKQDTvFBZ4"]
 
 
 def test_cli_scan_and_apply_mocked(tmp_path: Path, monkeypatch) -> None:
