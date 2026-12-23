@@ -35,7 +35,7 @@ WHITE_RGB = (255, 255, 255)
 STROKE_RGB = (8, 12, 20)
 HEADLINE_X = 48
 HEADLINE_TOP_Y = 32
-BADGE_RESERVE_PX = 175
+BADGE_RESERVE_PX = 205
 SCRIM_HEIGHT_RATIO = 0.44
 
 
@@ -48,12 +48,17 @@ def is_night_spec(title: str, subtitle: str = "") -> bool:
 def _score_day_frame(small: Image.Image, gray: Image.Image) -> float:
     luma_stat = ImageStat.Stat(gray)
     brightness = max(0.0, 1.0 - abs(luma_stat.mean[0] - 126.0) / 126.0)
-    contrast = min(luma_stat.stddev[0] / 62.0, 1.3)
+    contrast = min(luma_stat.stddev[0] / 65.0, 1.1)
     edge_mean = ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).mean[0]
     sat_mean = ImageStat.Stat(small.convert("HSV").getchannel("S")).mean[0]
-    sharpness = min(edge_mean / 40.0, 1.5)
-    saturation = min(sat_mean / 110.0, 1.5)
-    return (brightness * 0.28) + (contrast * 0.22) + (sharpness * 0.25) + (saturation * 0.25)
+    sharpness = min(edge_mean / 42.0, 1.4)
+    saturation = min(sat_mean / 100.0, 1.5)
+    score = (brightness * 0.30) + (saturation * 0.38) + (sharpness * 0.22) + (contrast * 0.10)
+    hist = gray.histogram()
+    total = float(sum(hist)) or 1.0
+    if (sum(hist[245:]) / total) > 0.06:
+        score *= 0.70
+    return score
 
 
 def _score_night_frame(small: Image.Image, gray: Image.Image) -> float:
@@ -85,15 +90,15 @@ def score_frame(img: Image.Image, *, night_mode: bool = False) -> float:
 
 
 def _build_scurve_lut(*, night_mode: bool) -> list[int]:
-    strength = 0.34 if night_mode else 0.42
+    strength = 0.34 if night_mode else 0.22
     r_lut: list[int] = []
     g_lut: list[int] = []
     b_lut: list[int] = []
     for i in range(256):
         x = i / 255.0
         base = (x - strength * math.sin(2.0 * math.pi * x) / (2.0 * math.pi)) * 255.0
-        r_shift = 0.0 if night_mode else 5.0 * math.exp(-(((x - 0.75) / 0.22) ** 2))
-        b_shift = 0.0 if night_mode else 4.0 * math.exp(-(((x - 0.35) / 0.22) ** 2))
+        r_shift = 0.0 if night_mode else 3.5 * math.exp(-(((x - 0.75) / 0.22) ** 2))
+        b_shift = 0.0 if night_mode else 3.0 * math.exp(-(((x - 0.35) / 0.22) ** 2))
         r_lut.append(max(0, min(255, round(base + r_shift))))
         g_lut.append(max(0, min(255, round(base))))
         b_lut.append(max(0, min(255, round(base + b_shift))))
@@ -120,11 +125,11 @@ def _add_top_scrim(img: Image.Image, *, night_mode: bool) -> Image.Image:
 def apply_pop_grade(img: Image.Image, *, night_mode: bool = False) -> Image.Image:
     """Apply autocontrast, S-curve, HSV vibrance, clarity, and top gradient scrim."""
     fitted = ImageOps.fit(img.convert("RGB"), THUMB_SIZE, method=Image.Resampling.LANCZOS)
-    cutoff: int | tuple[float, float] = (0.2, 1.0) if night_mode else 1
+    cutoff: tuple[float, float] = (0.2, 1.0) if night_mode else (0.1, 0.1)
     graded = ImageOps.autocontrast(fitted, cutoff=cutoff)
     graded = graded.point(_build_scurve_lut(night_mode=night_mode))
-    graded = _boost_vibrance(graded, gamma=0.66 if night_mode else 0.70)
-    unsharp = (2.0, 145, 4) if night_mode else (2.2, 155, 3)
+    graded = _boost_vibrance(graded, gamma=0.66 if night_mode else 0.78)
+    unsharp = (2.0, 145, 4) if night_mode else (1.4, 95, 5)
     graded = graded.filter(ImageFilter.UnsharpMask(*unsharp))
     return _add_top_scrim(graded, night_mode=night_mode)
 
