@@ -99,6 +99,11 @@ def test_video_items_from_inventory_filters_and_limits(tmp_path: Path) -> None:
     )
     assert limited_ids == ["vidMissing1"]
 
+    long_ids, _ = video_items_from_inventory(
+        inv, privacy="public", only_missing_music=True, min_duration_sec=61
+    )
+    assert long_ids == ["vidMissing1"]
+
 
 def test_load_resumable_rows_retries_errors(tmp_path: Path) -> None:
     csv_path = tmp_path / "scan.csv"

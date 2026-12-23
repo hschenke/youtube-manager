@@ -14,11 +14,16 @@ def video_items_from_inventory(
     privacy: str = "public",
     only_missing_music: bool = True,
     limit: int | None = None,
+    min_duration_sec: int | None = None,
 ) -> tuple[list[str], dict[str, VideoItem]]:
     """Build scan targets and preloaded metadata items from a local inventory JSON."""
     videos = filter_videos(load_inventory_json(path), privacy=privacy)
     if only_missing_music:
         videos = [v for v in videos if not extract_existing_music(v.description)]
+    if min_duration_sec is not None:
+        videos = [
+            v for v in videos if v.duration_sec is not None and v.duration_sec >= min_duration_sec
+        ]
     if limit is not None and limit > 0:
         videos = videos[:limit]
     video_ids: list[str] = []

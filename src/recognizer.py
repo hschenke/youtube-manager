@@ -58,12 +58,18 @@ class ShazamRecognizer:
                 return _parse_track_payload(result, offset_sec)
             except (TimeoutError, OSError, aiohttp.ClientError) as exc:
                 last_error = exc
+                err_detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
                 if attempt >= MAX_RETRIES:
                     break
                 sleep_sec = BACKOFF_BASE_SEC * (2**attempt)
-                logger.warning("Shazam call failed (%s), retrying in %.1fs", exc, sleep_sec)
+                logger.warning("Shazam call failed (%s), retrying in %.1fs", err_detail, sleep_sec)
                 await asyncio.sleep(sleep_sec)
-        raise RecognitionError(f"Shazam recognition failed after retries: {last_error}")
+        last_detail = (
+            f"{type(last_error).__name__}: {last_error}"
+            if last_error is not None and str(last_error)
+            else type(last_error).__name__ if last_error is not None else "unknown"
+        )
+        raise RecognitionError(f"Shazam recognition failed after retries: {last_detail}")
 
     async def recognize_audio_file(
         self,

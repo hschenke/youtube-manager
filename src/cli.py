@@ -64,13 +64,13 @@ def _add_scan_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     src_group.add_argument("--from-inventory", type=Path, help="Load videos from inventory JSON")
     src_group.add_argument("--local-dir", type=Path, help="Local folder of media files")
     scan_p.add_argument("--limit", type=int, default=None, help="Max videos to scan")
+    scan_p.add_argument("--min-duration", type=int, default=None, help="Min duration (sec)")
     scan_p.add_argument(
         "--privacy", choices=("all", "public", "unlisted", "private"), default="public",
         help="Privacy filter for --from-inventory",
     )
     scan_p.add_argument(
-        "--resume", action="store_true",
-        help="Skip videos already scanned in --output CSV (retries errors)",
+        "--resume", action="store_true", help="Skip videos already scanned (retries errors)"
     )
     scan_p.add_argument(
         "--output", type=Path, default=Path("music_matches.csv"), help="Output CSV file"
@@ -129,6 +129,7 @@ def _handle_scan(args: argparse.Namespace) -> int:
         video_ids, preloaded = video_items_from_inventory(
             args.from_inventory, privacy=args.privacy,
             only_missing_music=not args.include_existing, limit=args.limit,
+            min_duration_sec=args.min_duration,
         )
     else:
         video_ids, preloaded = _resolve_video_ids(args), None
