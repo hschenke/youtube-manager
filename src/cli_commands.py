@@ -13,6 +13,7 @@ from src.inventory import (
     write_inventory_csv,
     write_inventory_json,
 )
+from src.storage import load_approved_music_credits
 from src.youtube_client import YouTubeClient
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,12 @@ def add_clean_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         action="store_true",
         help="Also normalize existing Music: headers to '🎵 Music: Artist - Title'",
     )
+    clean_p.add_argument(
+        "--music-csv",
+        type=Path,
+        default=None,
+        help="Optional reviewed scan CSV to inject '🎵 Music:' credits in the same update",
+    )
     clean_p.add_argument("--limit", type=int, default=None, help="Max planned updates to process")
     clean_p.add_argument("--show-diffs", type=int, default=5, help="Max unified diffs to preview")
     clean_p.add_argument(
@@ -164,6 +171,7 @@ def handle_clean(args: argparse.Namespace) -> int:
         client = YouTubeClient(client_secrets_path=args.client_secrets, token_path=args.token_file)
         _, videos = client.list_channel_videos()
     filtered = filter_videos(videos, privacy=args.privacy)
+    music_credits = load_approved_music_credits(args.music_csv) if args.music_csv else None
     changes = plan_clean_changes(
         filtered,
         field=args.field,
@@ -172,6 +180,7 @@ def handle_clean(args: argparse.Namespace) -> int:
         replacement=args.replacement,
         ignore_case=not args.case_sensitive,
         normalize_music=args.normalize_music,
+        music_credits=music_credits,
     )
     if args.limit is not None and args.limit >= 0:
         changes = changes[: args.limit]

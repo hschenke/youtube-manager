@@ -179,3 +179,26 @@ def test_plan_clean_changes_combines_branding_and_normalize_music() -> None:
     assert "🎵 Music: Artist - Track" in new_desc
     assert "@holgithegreat" not in new_desc
     assert "#drone" in new_desc
+
+
+def test_plan_clean_changes_injects_music_csv_credit_in_same_update() -> None:
+    videos = [
+        _make_video(
+            "vid00000001",
+            "Coastal Flight",
+            "With Holli\n\nMusic:\n\n#drone\n\n@holgithegreat",
+        )
+    ]
+    changes = plan_clean_changes(
+        videos,
+        field="description",
+        preset="branding",
+        normalize_music=True,
+        music_credits={"vid00000001": "Artist - Song"},
+    )
+    assert len(changes) == 1
+    new_desc = changes[0].new_description
+    assert "With Holli" in new_desc
+    assert "🎵 Music: Artist - Song" in new_desc
+    assert "@holgithegreat" not in new_desc
+    assert "#drone" in new_desc

@@ -64,3 +64,12 @@ def read_scan_rows(csv_path: Path) -> list[ScanRow]:
             )
             for item in reader
         ]
+
+
+def load_approved_music_credits(csv_path: Path) -> dict[str, str]:
+    """Return {video_id: music_credit} for rows approved with apply=yes."""
+    return {
+        row.video_id: row.music_credit.strip()
+        for row in read_scan_rows(csv_path)
+        if row.apply.strip().lower() == "yes" and row.video_id and row.music_credit.strip()
+    }
