@@ -19,6 +19,7 @@ from src.cli_commands import (
 )
 from src.cli_media import add_media_parsers, handle_set_thumbnail, handle_update_playlist
 from src.cli_prune import add_prune_shorts_parser, handle_prune_shorts
+from src.cli_thumbs import add_thumbs_parser, handle_make_thumbnails
 from src.exceptions import ValidationError, YouTubeManagerError
 from src.pipeline import apply_csv_updates, scan_local_files, scan_youtube_videos
 from src.recognizer import DEFAULT_DELAY_SEC, ShazamRecognizer
@@ -52,6 +53,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_prune_shorts_parser(sub)
     add_batch_update_parser(sub)
     add_media_parsers(sub)
+    add_thumbs_parser(sub)
     _add_scan_parser(sub)
     _add_apply_parser(sub)
     return parser
@@ -192,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         "batch-update": handle_batch_update,
         "update-playlist": handle_update_playlist,
         "set-thumbnail": handle_set_thumbnail,
+        "make-thumbnails": handle_make_thumbnails,
         "scan": _handle_scan,
         "apply": _handle_apply,
     }
