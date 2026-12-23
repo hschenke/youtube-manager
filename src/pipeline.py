@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from src.audio_fetcher import download_audio, fetch_video_metadata
@@ -17,6 +18,7 @@ from src.youtube_client import YouTubeClient
 logger = logging.getLogger(__name__)
 
 LOCAL_MEDIA_EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".mp3", ".wav", ".m4a"})
+CHECKPOINT_INTERVAL = 5
 
 
 def _make_row(
@@ -35,8 +37,9 @@ def _make_row(
 async def _scan_single_youtube_video(
     video_id: str, recognizer: ShazamRecognizer, only_missing_music: bool, delay_sec: float,
     cookies_from_browser: str | None = None, cookies_file: Path | None = None,
+    preloaded_item: VideoItem | None = None,
 ) -> ScanRow:
-    item: VideoItem = fetch_video_metadata(video_id, cookies_from_browser, cookies_file)
+    item = preloaded_item or fetch_video_metadata(video_id, cookies_from_browser, cookies_file)
     existing = extract_existing_music(item.description) or ""
     if existing and only_missing_music:
         return _make_row(
@@ -62,26 +65,28 @@ async def _scan_single_youtube_video(
 
 
 async def _scan_youtube_async(
-    video_ids: list[str],
-    recognizer: ShazamRecognizer,
-    only_missing_music: bool,
-    delay_sec: float,
-    cookies_from_browser: str | None = None,
-    cookies_file: Path | None = None,
+    video_ids: list[str], recognizer: ShazamRecognizer, only_missing_music: bool,
+    delay_sec: float, cookies_from_browser: str | None = None, cookies_file: Path | None = None,
+    preloaded_items: dict[str, VideoItem] | None = None,
+    on_checkpoint: Callable[[list[ScanRow]], None] | None = None,
 ) -> list[ScanRow]:
     rows: list[ScanRow] = []
     for idx, video_id in enumerate(video_ids):
         logger.info("Scanning video %d/%d: %s", idx + 1, len(video_ids), video_id)
         try:
             row = await _scan_single_youtube_video(
-                video_id, recognizer, only_missing_music,
-                delay_sec, cookies_from_browser, cookies_file,
+                video_id, recognizer, only_missing_music, delay_sec, cookies_from_browser,
+                cookies_file, preloaded_item=(preloaded_items or {}).get(video_id),
             )
         except YouTubeManagerError as exc:
             logger.warning("Failed scanning %s: %s", video_id, exc)
-            url = f"https://www.youtube.com/watch?v={video_id}"
-            row = _make_row(video_id, url, "", "error", notes=str(exc)[:200])
+            row = _make_row(
+                video_id, f"https://www.youtube.com/watch?v={video_id}", "", "error",
+                notes=str(exc)[:200],
+            )
         rows.append(row)
+        if on_checkpoint and ((idx + 1) % CHECKPOINT_INTERVAL == 0 or idx + 1 == len(video_ids)):
+            on_checkpoint(list(rows))
         if idx + 1 < len(video_ids) and delay_sec > 0:
             await asyncio.sleep(delay_sec)
     return rows
@@ -91,13 +96,14 @@ def scan_youtube_videos(
     video_ids: list[str], recognizer: ShazamRecognizer,
     only_missing_music: bool = True, delay_sec: float = DEFAULT_DELAY_SEC,
     cookies_from_browser: str | None = None, cookies_file: Path | None = None,
+    preloaded_items: dict[str, VideoItem] | None = None,
+    on_checkpoint: Callable[[list[ScanRow]], None] | None = None,
 ) -> list[ScanRow]:
     """Scan YouTube videos and return review rows."""
-    return asyncio.run(
-        _scan_youtube_async(
-            video_ids, recognizer, only_missing_music, delay_sec, cookies_from_browser, cookies_file
-        )
-    )
+    return asyncio.run(_scan_youtube_async(
+        video_ids, recognizer, only_missing_music, delay_sec, cookies_from_browser,
+        cookies_file, preloaded_items=preloaded_items, on_checkpoint=on_checkpoint,
+    ))
 
 
 async def _scan_one_local_file(
@@ -106,9 +112,7 @@ async def _scan_one_local_file(
     safe_path = ensure_safe_path(media_path, directory)
     try:
         with tempfile.TemporaryDirectory(prefix="yt_local_") as tmp:
-            match = await recognizer.recognize_audio_file(
-                safe_path, None, Path(tmp), delay_sec=delay_sec
-            )
+            match = await recognizer.recognize_audio_file(safe_path, None, Path(tmp), delay_sec)
         return _make_row(
             "", str(safe_path), safe_path.stem, "matched" if match else "no_match",
             match=match, notes="Local media file scan",

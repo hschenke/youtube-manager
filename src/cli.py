@@ -21,6 +21,7 @@ from src.cli_prune import add_prune_shorts_parser, handle_prune_shorts
 from src.exceptions import ValidationError, YouTubeManagerError
 from src.pipeline import apply_csv_updates, scan_local_files, scan_youtube_videos
 from src.recognizer import DEFAULT_DELAY_SEC, ShazamRecognizer
+from src.scan_helpers import load_resumable_rows, merge_scan_rows, video_items_from_inventory
 from src.storage import read_scan_rows, write_scan_rows
 from src.validators import parse_channel_url, parse_playlist_id, parse_video_id
 from src.youtube_client import YouTubeClient
@@ -60,44 +61,37 @@ def _add_scan_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     src_group.add_argument("--videos", nargs="+", help="One or more video IDs or URLs")
     src_group.add_argument("--playlist", help="YouTube playlist ID or URL")
     src_group.add_argument("--channel", help="YouTube @handle or channel URL")
+    src_group.add_argument("--from-inventory", type=Path, help="Load videos from inventory JSON")
     src_group.add_argument("--local-dir", type=Path, help="Local folder of media files")
-    scan_p.add_argument("--limit", type=int, default=10, help="Max videos for playlist/channel")
+    scan_p.add_argument("--limit", type=int, default=None, help="Max videos to scan")
+    scan_p.add_argument(
+        "--privacy", choices=("all", "public", "unlisted", "private"), default="public",
+        help="Privacy filter for --from-inventory",
+    )
+    scan_p.add_argument(
+        "--resume", action="store_true",
+        help="Skip videos already scanned in --output CSV (retries errors)",
+    )
     scan_p.add_argument(
         "--output", type=Path, default=Path("music_matches.csv"), help="Output CSV file"
     )
     scan_p.add_argument(
-        "--include-existing",
-        action="store_true",
+        "--include-existing", action="store_true",
         help="Also scan videos that already have a Music credit",
     )
     scan_p.add_argument("--delay", type=float, default=DEFAULT_DELAY_SEC, help="Delay in seconds")
     scan_p.add_argument(
-        "--cookies-from-browser",
-        default=None,
-        help="Browser for YouTube cookies (e.g. chrome, edge, firefox)",
+        "--cookies-from-browser", default=None, help="Browser for cookies (chrome/edge/firefox)"
     )
-    scan_p.add_argument(
-        "--cookies", type=Path, default=None, help="Path to Netscape cookies.txt file"
-    )
+    scan_p.add_argument("--cookies", type=Path, default=None, help="Netscape cookies.txt path")
 
 
 def _add_apply_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     apply_p = sub.add_parser("apply", help="Apply reviewed CSV credits to YouTube")
-    apply_p.add_argument(
-        "--input", type=Path, default=Path("music_matches.csv"), help="Input CSV file"
-    )
-    apply_p.add_argument(
-        "--execute", action="store_true", help="Actually write changes to YouTube (default dry-run)"
-    )
-    apply_p.add_argument(
-        "--overwrite", action="store_true", help="Overwrite existing Music credits"
-    )
-    apply_p.add_argument(
-        "--backup-dir",
-        type=Path,
-        default=DEFAULT_BACKUP_DIR,
-        help="Directory for pre-write JSON snippet backups",
-    )
+    apply_p.add_argument("--input", type=Path, default=Path("music_matches.csv"), help="Input CSV")
+    apply_p.add_argument("--execute", action="store_true", help="Write changes (default dry-run)")
+    apply_p.add_argument("--overwrite", action="store_true", help="Overwrite existing credits")
+    apply_p.add_argument("--backup-dir", type=Path, default=DEFAULT_BACKUP_DIR, help="Backup dir")
     apply_p.add_argument("--client-secrets", type=Path, default=None, help="OAuth client JSON")
     apply_p.add_argument("--token-file", type=Path, default=None, help="OAuth token cache JSON")
 
@@ -105,22 +99,17 @@ def _add_apply_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
 def _resolve_video_ids(args: argparse.Namespace) -> list[str]:
     if args.videos:
         return [parse_video_id(item) for item in args.videos]
+    limit = args.limit if args.limit is not None else 10
     if args.playlist:
-        playlist_id = parse_playlist_id(args.playlist)
-        url = f"https://www.youtube.com/playlist?list={playlist_id}"
+        url = f"https://www.youtube.com/playlist?list={parse_playlist_id(args.playlist)}"
         return list_video_ids_from_source(
-            url,
-            limit=args.limit,
-            cookies_from_browser=args.cookies_from_browser,
+            url, limit=limit, cookies_from_browser=args.cookies_from_browser,
             cookies_file=args.cookies,
         )
     if args.channel:
-        channel_url = parse_channel_url(args.channel)
         return list_video_ids_from_source(
-            channel_url,
-            limit=args.limit,
-            cookies_from_browser=args.cookies_from_browser,
-            cookies_file=args.cookies,
+            parse_channel_url(args.channel), limit=limit,
+            cookies_from_browser=args.cookies_from_browser, cookies_file=args.cookies,
         )
     raise ValidationError("No scan source specified")
 
@@ -132,19 +121,31 @@ def _handle_scan(args: argparse.Namespace) -> int:
         if not args.local_dir.is_dir():
             raise ValidationError(f"Directory does not exist: {args.local_dir}")
         rows = scan_local_files(args.local_dir, recognizer, delay_sec=args.delay)
-    else:
-        video_ids = _resolve_video_ids(args)
-        rows = scan_youtube_videos(
-            video_ids,
-            recognizer,
-            only_missing_music=not args.include_existing,
-            delay_sec=args.delay,
-            cookies_from_browser=args.cookies_from_browser,
-            cookies_file=args.cookies,
+        write_scan_rows(args.output, rows)
+        matched = sum(1 for row in rows if row.status == "matched")
+        logger.info("Wrote %d rows (%d matched) to %s", len(rows), matched, args.output)
+        return 0
+    if args.from_inventory:
+        video_ids, preloaded = video_items_from_inventory(
+            args.from_inventory, privacy=args.privacy,
+            only_missing_music=not args.include_existing, limit=args.limit,
         )
-    write_scan_rows(args.output, rows)
-    matched = sum(1 for row in rows if row.status == "matched")
-    logger.info("Wrote %d rows (%d matched) to %s", len(rows), matched, args.output)
+    else:
+        video_ids, preloaded = _resolve_video_ids(args), None
+    existing_by_id, completed = load_resumable_rows(args.output) if args.resume else ({}, set())
+    if completed:
+        video_ids = [vid for vid in video_ids if vid not in completed]
+        logger.info("Resuming scan: %d completed, %d remaining", len(completed), len(video_ids))
+    rows = scan_youtube_videos(
+        video_ids, recognizer, only_missing_music=not args.include_existing, delay_sec=args.delay,
+        cookies_from_browser=args.cookies_from_browser, cookies_file=args.cookies,
+        preloaded_items=preloaded,
+        on_checkpoint=lambda p: write_scan_rows(args.output, merge_scan_rows(existing_by_id, p)),
+    )
+    final_rows = merge_scan_rows(existing_by_id, rows)
+    write_scan_rows(args.output, final_rows)
+    matched = sum(1 for row in final_rows if row.status == "matched")
+    logger.info("Wrote %d rows (%d matched) to %s", len(final_rows), matched, args.output)
     return 0
 
 
