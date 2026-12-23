@@ -11,6 +11,7 @@ from src.thumbnail_maker import (
     DEFAULT_THUMBS_DIR,
     build_thumb_filename,
     extract_best_frame,
+    extract_collage_frames,
     load_thumbnail_specs,
     render_thumbnail,
 )
@@ -71,15 +72,24 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
         )
         try:
             with tempfile.TemporaryDirectory(prefix="yt_thumb_") as tmp:
-                frame = extract_best_frame(
-                    spec.video_id,
-                    Path(tmp),
-                    duration_sec=spec.duration_sec,
-                    night_mode=spec.night_mode,
-                    frame_sec=spec.frame_sec,
-                    cookies_from_browser=args.cookies_from_browser,
-                    cookies_file=args.cookies,
-                )
+                if spec.collage_secs:
+                    frame = extract_collage_frames(
+                        spec.video_id,
+                        Path(tmp),
+                        spec.collage_secs,
+                        cookies_from_browser=args.cookies_from_browser,
+                        cookies_file=args.cookies,
+                    )
+                else:
+                    frame = extract_best_frame(
+                        spec.video_id,
+                        Path(tmp),
+                        duration_sec=spec.duration_sec,
+                        night_mode=spec.night_mode,
+                        frame_sec=spec.frame_sec,
+                        cookies_from_browser=args.cookies_from_browser,
+                        cookies_file=args.cookies,
+                    )
             render_thumbnail(
                 frame,
                 spec.thumb_title,
@@ -87,6 +97,9 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
                 subtitle=spec.thumb_subtitle,
                 night_mode=spec.night_mode,
                 color_boost=spec.color_boost,
+                style=spec.style,
+                video_id=spec.video_id,
+                callout=spec.callout,
             )
             upload_rows.append({"video_id": spec.video_id, "image_path": str(out_path)})
             rendered += 1

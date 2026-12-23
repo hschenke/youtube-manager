@@ -15,6 +15,7 @@ from src.thumbnail_maker import (
     render_thumbnail,
     score_frame,
 )
+from src.thumbnail_styles import CalloutArrow, compose_collage, pick_style_for_spec
 
 
 def _make_night_city_frame() -> Image.Image:
@@ -126,3 +127,65 @@ def test_load_thumbnail_specs_valid_night_and_invalid(tmp_path: Path) -> None:
     bad.write_text(json.dumps([{"video_id": "E_oKv4gPBiw"}]), encoding="utf-8")
     with pytest.raises(ValidationError, match="thumb_title"):
         load_thumbnail_specs(bad)
+
+
+def test_pick_style_for_spec_thematic_explicit_and_deterministic() -> None:
+    assert pick_style_for_spec("id1", "PINK SALT LAKES").name == "neon_night"
+    assert pick_style_for_spec("id2", "MIAMI SUNRISE").name == "sunset_amber"
+    assert pick_style_for_spec("id3", "SCOOTER TRAIL").name == "action_italic"
+    assert pick_style_for_spec("id4", "AIRLIE BEACH").name == "ocean_cyan"
+    assert pick_style_for_spec("id5", "FLORIDA GOLF 4K").name == "emerald_nature"
+    assert (
+        pick_style_for_spec("id6", "PLAIN TITLE", explicit_style="sunset_amber").name
+        == "sunset_amber"
+    )
+    first = pick_style_for_spec("sameVideoId", "NEUTRAL PLACE").name
+    assert first == pick_style_for_spec("sameVideoId", "NEUTRAL PLACE").name
+
+
+def test_compose_collage_and_callout_render(tmp_path: Path) -> None:
+    f1 = Image.new("RGB", (640, 360), (20, 110, 200))
+    f2 = Image.new("RGB", (640, 360), (220, 120, 40))
+    f3 = Image.new("RGB", (640, 360), (30, 180, 110))
+    collage = compose_collage([f1, f2, f3], THUMB_SIZE)
+    assert collage.size == THUMB_SIZE
+    out = tmp_path / "callout_collage.jpg"
+    callout = CalloutArrow(start=(420, 260), end=(640, 420), label="RUINS")
+    saved = render_thumbnail(
+        collage,
+        "CYPRUS BEST OF",
+        out,
+        subtitle="PART 2",
+        style="ocean_cyan",
+        video_id="jTGgWwAAg8w",
+        callout=callout,
+    )
+    assert saved.is_file() and saved.stat().st_size <= MAX_THUMB_BYTES
+
+
+def test_load_thumbnail_specs_extended_fields(tmp_path: Path) -> None:
+    spec_file = tmp_path / "ext_specs.json"
+    spec_file.write_text(
+        json.dumps(
+            [
+                {
+                    "video_id": "YS_dWmct0i4",
+                    "thumb_title": "SAINT NICHOLAS",
+                    "style": "gold_cinema",
+                    "callout": {"start": [380, 250], "end": [610, 430], "label": "RUINS"},
+                },
+                {
+                    "video_id": "jTGgWwAAg8w",
+                    "thumb_title": "CYPRUS BEST OF",
+                    "collage_secs": [20, 110, 190],
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    specs = load_thumbnail_specs(spec_file)
+    assert specs[0].style == "gold_cinema"
+    assert specs[0].callout is not None
+    assert specs[0].callout.end == (610, 430)
+    assert specs[0].callout.label == "RUINS"
+    assert specs[1].collage_secs == (20, 110, 190)

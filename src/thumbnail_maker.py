@@ -10,13 +10,8 @@ from PIL import Image
 
 from src.audio_fetcher import _run_cmd, _yt_dlp_base_cmd, check_ffmpeg_available
 from src.exceptions import AudioFetchError, ValidationError
-from src.thumbnail_grade import (
-    MAX_THUMB_BYTES,
-    THUMB_SIZE,
-    is_night_spec,
-    render_thumbnail,
-    score_frame,
-)
+from src.thumbnail_grade import MAX_THUMB_BYTES, is_night_spec, render_thumbnail, score_frame
+from src.thumbnail_styles import THUMB_SIZE, CalloutArrow, compose_collage
 from src.validators import build_watch_url, parse_video_id
 
 __all__ = [
@@ -27,6 +22,7 @@ __all__ = [
     "ThumbnailSpec",
     "build_thumb_filename",
     "extract_best_frame",
+    "extract_collage_frames",
     "is_night_spec",
     "load_thumbnail_specs",
     "render_thumbnail",
@@ -54,6 +50,9 @@ class ThumbnailSpec:
     night_mode: bool = False
     frame_sec: int | None = None
     color_boost: float = 1.0
+    style: str = ""
+    collage_secs: tuple[int, ...] = ()
+    callout: CalloutArrow | None = None
 
 
 def build_thumb_filename(thumb_title: str, video_id: str) -> str:
@@ -126,14 +125,52 @@ def _extract_candidates(source: str, work_dir: Path, timestamps: list[int]) -> l
     return frames
 
 
-def _extract_exact_frame(
-    source: str, work_dir: Path, frame_sec: int
-) -> Image.Image | None:
+def _extract_exact_frame(source: str, work_dir: Path, frame_sec: int) -> Image.Image | None:
     for sec in (max(0, frame_sec), max(0, frame_sec - 2), frame_sec + 2):
         frame = _grab_frame_ffmpeg(source, sec, work_dir / f"exact_{sec}.jpg")
         if frame is not None:
             return frame
     return None
+
+
+def _download_fallback(
+    vid: str, work_dir: Path, cookies_from_browser: str | None, cookies_file: Path | None
+) -> Path:
+    dl_path = work_dir / f"{vid}_fallback.mp4"
+    cmd = [
+        *_yt_dlp_base_cmd(cookies_from_browser, cookies_file),
+        "-f", "bestvideo[height<=720][ext=mp4]/best[height<=720]/best",
+        "--max-filesize", "80M", "--no-playlist", "-o", str(dl_path), build_watch_url(vid),
+    ]
+    _run_cmd(cmd, 120, f"yt-dlp fallback video {vid}")
+    return dl_path
+
+
+def extract_collage_frames(
+    video_id: str,
+    work_dir: Path,
+    collage_secs: tuple[int, ...],
+    *,
+    cookies_from_browser: str | None = None,
+    cookies_file: Path | None = None,
+) -> Image.Image:
+    """Extract requested timestamps once from stream and compose a panel collage."""
+    vid = parse_video_id(video_id)
+    source = _resolve_stream_url(
+        vid, cookies_from_browser=cookies_from_browser, cookies_file=cookies_file
+    )
+    frames: list[Image.Image] = []
+    for idx, sec in enumerate(collage_secs[:3]):
+        frame = _extract_exact_frame(source, work_dir / f"p{idx}", sec)
+        if frame is None:
+            sub = work_dir / f"p{idx}"
+            sub.mkdir(parents=True, exist_ok=True)
+            frame = _grab_frame_ffmpeg(source, sec, sub / "raw.jpg")
+        if frame is not None:
+            frames.append(frame)
+    if not frames:
+        raise AudioFetchError(f"Could not extract any collage frames for {vid}")
+    return compose_collage(frames, THUMB_SIZE)
 
 
 def extract_best_frame(
@@ -162,13 +199,7 @@ def extract_best_frame(
     except AudioFetchError as exc:
         logger.warning("Stream seek failed for %s: %s; trying video download", vid, exc)
     if not frames:
-        dl_path = work_dir / f"{vid}_fallback.mp4"
-        cmd = [
-            *_yt_dlp_base_cmd(cookies_from_browser, cookies_file),
-            "-f", "bestvideo[height<=720][ext=mp4]/best[height<=720]/best",
-            "--max-filesize", "80M", "--no-playlist", "-o", str(dl_path), build_watch_url(vid),
-        ]
-        _run_cmd(cmd, 120, f"yt-dlp fallback video {vid}")
+        dl_path = _download_fallback(vid, work_dir, cookies_from_browser, cookies_file)
         if frame_sec is not None:
             exact = _extract_exact_frame(str(dl_path), work_dir, frame_sec)
             if exact is not None:
@@ -177,6 +208,21 @@ def extract_best_frame(
     if not frames:
         raise AudioFetchError(f"Could not extract any video frames for {vid}")
     return max(frames, key=lambda frame: score_frame(frame, night_mode=night_mode))
+
+
+def _parse_callout(raw: object, row_idx: int) -> CalloutArrow | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or "start" not in raw or "end" not in raw:
+        raise ValidationError(f"Spec row {row_idx} callout requires start and end [x, y].")
+    start = (int(raw["start"][0]), int(raw["start"][1]))
+    end = (int(raw["end"][0]), int(raw["end"][1]))
+    color_raw = raw.get("color_rgb")
+    if isinstance(color_raw, list) and len(color_raw) == 3:
+        color = (int(color_raw[0]), int(color_raw[1]), int(color_raw[2]))
+    else:
+        color = (255, 215, 30)
+    return CalloutArrow(start=start, end=end, label=str(raw.get("label") or ""), color_rgb=color)
 
 
 def load_thumbnail_specs(path: Path) -> list[ThumbnailSpec]:
@@ -193,23 +239,22 @@ def load_thumbnail_specs(path: Path) -> list[ThumbnailSpec]:
         if not vid or not title:
             raise ValidationError(f"Spec row {idx} requires non-empty video_id and thumb_title.")
         subtitle = str(item.get("thumb_subtitle") or "").strip()
-        raw_dur = item.get("duration_sec")
-        dur = int(raw_dur) if raw_dur is not None else None
-        raw_night = item.get("night_mode")
+        raw_dur, raw_night = item.get("duration_sec"), item.get("night_mode")
+        raw_sec, raw_boost = item.get("frame_sec"), item.get("color_boost")
+        raw_collage = item.get("collage_secs") or []
         night = bool(raw_night) if raw_night is not None else is_night_spec(title, subtitle)
-        raw_sec = item.get("frame_sec")
-        frame_sec = int(raw_sec) if raw_sec is not None else None
-        raw_boost = item.get("color_boost")
-        color_boost = float(raw_boost) if raw_boost is not None else 1.0
         specs.append(
             ThumbnailSpec(
                 video_id=parse_video_id(vid),
                 thumb_title=title,
                 thumb_subtitle=subtitle,
-                duration_sec=dur,
+                duration_sec=int(raw_dur) if raw_dur is not None else None,
                 night_mode=night,
-                frame_sec=frame_sec,
-                color_boost=color_boost,
+                frame_sec=int(raw_sec) if raw_sec is not None else None,
+                color_boost=float(raw_boost) if raw_boost is not None else 1.0,
+                style=str(item.get("style") or "").strip(),
+                collage_secs=tuple(int(sec) for sec in raw_collage),
+                callout=_parse_callout(item.get("callout"), idx),
             )
         )
     return specs

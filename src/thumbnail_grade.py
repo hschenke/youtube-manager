@@ -2,34 +2,23 @@
 
 import math
 from pathlib import Path
-from typing import Any
 
-from PIL import (
-    Image,
-    ImageDraw,
-    ImageEnhance,
-    ImageFile,
-    ImageFilter,
-    ImageFont,
-    ImageOps,
-    ImageStat,
+from PIL import Image, ImageDraw, ImageEnhance, ImageFile, ImageFilter, ImageOps, ImageStat
+
+from src.thumbnail_styles import (
+    THUMB_SIZE,
+    CalloutArrow,
+    draw_badge,
+    draw_callout_arrow,
+    draw_headline,
+    draw_subtitle_pill,
+    fit_headline_font,
+    pick_style_for_spec,
 )
 
 ImageFile.MAXBLOCK = 4 * 1024 * 1024
 
-THUMB_SIZE = (1280, 720)
 MAX_THUMB_BYTES = 2 * 1024 * 1024
-HEADLINE_FONTS = (
-    Path(r"C:\Windows\Fonts\ariblk.ttf"),
-    Path(r"C:\Windows\Fonts\impact.ttf"),
-    Path(r"C:\Windows\Fonts\segoeuib.ttf"),
-    Path(r"C:\Windows\Fonts\arialbd.ttf"),
-)
-SUBTITLE_FONTS = (
-    Path(r"C:\Windows\Fonts\segoeuib.ttf"),
-    Path(r"C:\Windows\Fonts\ariblk.ttf"),
-    Path(r"C:\Windows\Fonts\arialbd.ttf"),
-)
 NIGHT_KEYWORDS = (
     "night",
     "firework",
@@ -40,10 +29,6 @@ NIGHT_KEYWORDS = (
     "after dark",
     "nightlife",
 )
-GOLD_FILL_RGB = (255, 200, 15)
-DARK_TEXT_RGB = (12, 16, 24)
-WHITE_RGB = (255, 255, 255)
-STROKE_RGB = (8, 12, 20)
 HEADLINE_X = 48
 HEADLINE_TOP_Y = 32
 BADGE_RESERVE_PX = 205
@@ -101,15 +86,15 @@ def score_frame(img: Image.Image, *, night_mode: bool = False) -> float:
 
 
 def _build_scurve_lut(*, night_mode: bool) -> list[int]:
-    strength = 0.34 if night_mode else 0.22
+    strength = 0.34 if night_mode else 0.26
     r_lut: list[int] = []
     g_lut: list[int] = []
     b_lut: list[int] = []
     for i in range(256):
         x = i / 255.0
         base = (x - strength * math.sin(2.0 * math.pi * x) / (2.0 * math.pi)) * 255.0
-        r_shift = 0.0 if night_mode else 3.5 * math.exp(-(((x - 0.75) / 0.22) ** 2))
-        b_shift = 0.0 if night_mode else 3.0 * math.exp(-(((x - 0.35) / 0.22) ** 2))
+        r_shift = 0.0 if night_mode else 4.2 * math.exp(-(((x - 0.75) / 0.22) ** 2))
+        b_shift = 0.0 if night_mode else 3.8 * math.exp(-(((x - 0.35) / 0.22) ** 2))
         r_lut.append(max(0, min(255, round(base + r_shift))))
         g_lut.append(max(0, min(255, round(base))))
         b_lut.append(max(0, min(255, round(base + b_shift))))
@@ -136,94 +121,18 @@ def _add_top_scrim(img: Image.Image, *, night_mode: bool) -> Image.Image:
 def apply_pop_grade(
     img: Image.Image, *, night_mode: bool = False, color_boost: float = 1.0
 ) -> Image.Image:
-    """Apply autocontrast, S-curve, HSV vibrance, clarity, and top gradient scrim."""
+    """Apply autocontrast, S-curve, HSV vibrance, color pop, clarity, and top scrim."""
     fitted = ImageOps.fit(img.convert("RGB"), THUMB_SIZE, method=Image.Resampling.LANCZOS)
-    cutoff: tuple[float, float] = (0.2, 1.0) if night_mode else (0.1, 0.1)
+    cutoff: tuple[float, float] = (0.2, 1.0) if night_mode else (0.15, 0.12)
     graded = ImageOps.autocontrast(fitted, cutoff=cutoff)
     graded = graded.point(_build_scurve_lut(night_mode=night_mode))
-    graded = _boost_vibrance(graded, gamma=0.66 if night_mode else 0.78)
-    if color_boost != 1.0:
-        graded = ImageEnhance.Color(graded).enhance(color_boost)
-    unsharp = (2.0, 145, 4) if night_mode else (1.4, 95, 5)
+    graded = _boost_vibrance(graded, gamma=0.62 if night_mode else 0.70)
+    color_factor = (1.10 if night_mode else 1.12) * color_boost
+    graded = ImageEnhance.Color(graded).enhance(color_factor)
+    graded = ImageEnhance.Contrast(graded).enhance(1.06)
+    unsharp = (2.0, 145, 4) if night_mode else (1.5, 105, 4)
     graded = graded.filter(ImageFilter.UnsharpMask(*unsharp))
     return _add_top_scrim(graded, night_mode=night_mode)
-
-
-def _load_font(
-    candidates: tuple[Path, ...], size: int
-) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for font_path in candidates:
-        if font_path.is_file():
-            return ImageFont.truetype(str(font_path), size=size)
-    return ImageFont.load_default()
-
-
-def _fit_headline_font(draw: ImageDraw.ImageDraw, text: str, max_width: int) -> Any:
-    for size in range(108, 52, -4):
-        font = _load_font(HEADLINE_FONTS, size)
-        bbox = draw.textbbox((0, 0), text, font=font, stroke_width=6)
-        if (bbox[2] - bbox[0]) <= max_width:
-            return font
-    return _load_font(HEADLINE_FONTS, 56)
-
-
-def _draw_headline(
-    canvas: Image.Image, text: str, font: Any, x: int, top_y: int
-) -> tuple[Image.Image, int]:
-    probe = ImageDraw.Draw(canvas)
-    raw = probe.textbbox((0, 0), text, font=font, stroke_width=6)
-    draw_y = top_y - raw[1]
-    shadow = Image.new("RGBA", THUMB_SIZE, (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).text(
-        (x + 5, draw_y + 7),
-        text,
-        font=font,
-        fill=(0, 0, 0, 235),
-        stroke_width=8,
-        stroke_fill=(0, 0, 0, 235),
-    )
-    composed = Image.alpha_composite(canvas, shadow.filter(ImageFilter.GaussianBlur(radius=9)))
-    ImageDraw.Draw(composed).text(
-        (x, draw_y),
-        text,
-        font=font,
-        fill=WHITE_RGB,
-        stroke_width=6,
-        stroke_fill=(*STROKE_RGB, 255),
-    )
-    return composed, top_y + (raw[3] - raw[1])
-
-
-def _draw_subtitle_pill(draw: ImageDraw.ImageDraw, text: str, x: int, top_y: int) -> None:
-    font = _load_font(SUBTITLE_FONTS, 30)
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    pad_x, pad_y = 18, 9
-    rect = [x, top_y, x + tw + 2 * pad_x, top_y + th + 2 * pad_y]
-    draw.rounded_rectangle(
-        [rect[0] + 3, rect[1] + 4, rect[2] + 3, rect[3] + 4], radius=10, fill=(0, 0, 0, 150)
-    )
-    draw.rounded_rectangle(rect, radius=10, fill=(*GOLD_FILL_RGB, 248))
-    draw.text((x + pad_x - bbox[0], top_y + pad_y - bbox[1]), text, font=font, fill=DARK_TEXT_RGB)
-
-
-def _draw_badge(draw: ImageDraw.ImageDraw, badge: str) -> None:
-    font = _load_font(HEADLINE_FONTS, 32)
-    bbox = draw.textbbox((0, 0), badge, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    pad_x, pad_y = 18, 9
-    x2, y1 = THUMB_SIZE[0] - 36, 32
-    x1, y2 = x2 - tw - 2 * pad_x, y1 + th + 2 * pad_y
-    draw.rounded_rectangle(
-        [x1, y1, x2, y2],
-        radius=12,
-        fill=(10, 14, 22, 225),
-        outline=(*GOLD_FILL_RGB, 255),
-        width=3,
-    )
-    draw.text(
-        (x1 + pad_x - bbox[0], y1 + pad_y - bbox[1]), badge, font=font, fill=GOLD_FILL_RGB
-    )
 
 
 def _save_jpeg_under_limit(rgb: Image.Image, output_path: Path) -> Path:
@@ -247,19 +156,27 @@ def render_thumbnail(
     badge: str = "4K",
     night_mode: bool = False,
     color_boost: float = 1.0,
+    style: str = "",
+    video_id: str = "",
+    callout: CalloutArrow | None = None,
 ) -> Path:
     """Render a high-CTR 1280x720 YouTube thumbnail JPEG under 2 MB."""
+    preset = pick_style_for_spec(
+        video_id, title, subtitle, night_mode=night_mode, explicit_style=style
+    )
     canvas = apply_pop_grade(frame, night_mode=night_mode, color_boost=color_boost)
+    if callout is not None:
+        canvas = draw_callout_arrow(canvas, callout)
     clean_title = title.strip().upper()
     clean_sub = subtitle.strip().upper()
     max_width = THUMB_SIZE[0] - HEADLINE_X - BADGE_RESERVE_PX
-    title_font = _fit_headline_font(ImageDraw.Draw(canvas), clean_title, max_width)
-    canvas, headline_bottom = _draw_headline(
-        canvas, clean_title, title_font, HEADLINE_X, HEADLINE_TOP_Y
+    title_font = fit_headline_font(ImageDraw.Draw(canvas), clean_title, max_width, preset)
+    canvas, headline_bottom = draw_headline(
+        canvas, clean_title, title_font, HEADLINE_X, HEADLINE_TOP_Y, preset
     )
     draw = ImageDraw.Draw(canvas)
     if clean_sub:
-        _draw_subtitle_pill(draw, clean_sub, HEADLINE_X, headline_bottom + 14)
+        draw_subtitle_pill(draw, clean_sub, HEADLINE_X, headline_bottom + 14, preset)
     if badge:
-        _draw_badge(draw, badge.strip().upper())
+        draw_badge(draw, badge.strip().upper(), preset)
     return _save_jpeg_under_limit(canvas.convert("RGB"), output_path)
