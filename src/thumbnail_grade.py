@@ -4,7 +4,18 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageStat
+from PIL import (
+    Image,
+    ImageDraw,
+    ImageEnhance,
+    ImageFile,
+    ImageFilter,
+    ImageFont,
+    ImageOps,
+    ImageStat,
+)
+
+ImageFile.MAXBLOCK = 4 * 1024 * 1024
 
 THUMB_SIZE = (1280, 720)
 MAX_THUMB_BYTES = 2 * 1024 * 1024
@@ -215,6 +226,18 @@ def _draw_badge(draw: ImageDraw.ImageDraw, badge: str) -> None:
     )
 
 
+def _save_jpeg_under_limit(rgb: Image.Image, output_path: Path) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    for quality in (93, 86, 78):
+        try:
+            rgb.save(output_path, format="JPEG", quality=quality, subsampling=0, optimize=True)
+        except OSError:
+            rgb.save(output_path, format="JPEG", quality=quality, subsampling=0, optimize=False)
+        if output_path.stat().st_size <= MAX_THUMB_BYTES:
+            return output_path
+    return output_path
+
+
 def render_thumbnail(
     frame: Image.Image,
     title: str,
@@ -239,10 +262,4 @@ def render_thumbnail(
         _draw_subtitle_pill(draw, clean_sub, HEADLINE_X, headline_bottom + 14)
     if badge:
         _draw_badge(draw, badge.strip().upper())
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    rgb = canvas.convert("RGB")
-    for quality in (93, 86, 78):
-        rgb.save(output_path, format="JPEG", quality=quality, subsampling=0, optimize=True)
-        if output_path.stat().st_size <= MAX_THUMB_BYTES:
-            return output_path
-    return output_path
+    return _save_jpeg_under_limit(canvas.convert("RGB"), output_path)
