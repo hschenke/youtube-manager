@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageStat
 
 THUMB_SIZE = (1280, 720)
 MAX_THUMB_BYTES = 2 * 1024 * 1024
@@ -122,13 +122,17 @@ def _add_top_scrim(img: Image.Image, *, night_mode: bool) -> Image.Image:
     return Image.alpha_composite(img.convert("RGBA"), overlay)
 
 
-def apply_pop_grade(img: Image.Image, *, night_mode: bool = False) -> Image.Image:
+def apply_pop_grade(
+    img: Image.Image, *, night_mode: bool = False, color_boost: float = 1.0
+) -> Image.Image:
     """Apply autocontrast, S-curve, HSV vibrance, clarity, and top gradient scrim."""
     fitted = ImageOps.fit(img.convert("RGB"), THUMB_SIZE, method=Image.Resampling.LANCZOS)
     cutoff: tuple[float, float] = (0.2, 1.0) if night_mode else (0.1, 0.1)
     graded = ImageOps.autocontrast(fitted, cutoff=cutoff)
     graded = graded.point(_build_scurve_lut(night_mode=night_mode))
     graded = _boost_vibrance(graded, gamma=0.66 if night_mode else 0.78)
+    if color_boost != 1.0:
+        graded = ImageEnhance.Color(graded).enhance(color_boost)
     unsharp = (2.0, 145, 4) if night_mode else (1.4, 95, 5)
     graded = graded.filter(ImageFilter.UnsharpMask(*unsharp))
     return _add_top_scrim(graded, night_mode=night_mode)
@@ -219,9 +223,10 @@ def render_thumbnail(
     subtitle: str = "",
     badge: str = "4K",
     night_mode: bool = False,
+    color_boost: float = 1.0,
 ) -> Path:
     """Render a high-CTR 1280x720 YouTube thumbnail JPEG under 2 MB."""
-    canvas = apply_pop_grade(frame, night_mode=night_mode)
+    canvas = apply_pop_grade(frame, night_mode=night_mode, color_boost=color_boost)
     clean_title = title.strip().upper()
     clean_sub = subtitle.strip().upper()
     max_width = THUMB_SIZE[0] - HEADLINE_X - BADGE_RESERVE_PX

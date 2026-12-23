@@ -9,6 +9,7 @@ from pathlib import Path
 from src.exceptions import AudioFetchError, ValidationError
 from src.thumbnail_maker import (
     DEFAULT_THUMBS_DIR,
+    build_thumb_filename,
     extract_best_frame,
     load_thumbnail_specs,
     render_thumbnail,
@@ -53,7 +54,7 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
     failed = 0
     upload_rows: list[dict[str, str]] = []
     for idx, spec in enumerate(specs, start=1):
-        out_path = args.output_dir / f"{spec.video_id}.jpg"
+        out_path = args.output_dir / build_thumb_filename(spec.thumb_title, spec.video_id)
         if args.resume and out_path.is_file() and out_path.stat().st_size > 0:
             logger.info("[%d/%d] SKIP existing %s", idx, len(specs), out_path)
             upload_rows.append({"video_id": spec.video_id, "image_path": str(out_path)})
@@ -75,6 +76,7 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
                     Path(tmp),
                     duration_sec=spec.duration_sec,
                     night_mode=spec.night_mode,
+                    frame_sec=spec.frame_sec,
                     cookies_from_browser=args.cookies_from_browser,
                     cookies_file=args.cookies,
                 )
@@ -84,6 +86,7 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
                 out_path,
                 subtitle=spec.thumb_subtitle,
                 night_mode=spec.night_mode,
+                color_boost=spec.color_boost,
             )
             upload_rows.append({"video_id": spec.video_id, "image_path": str(out_path)})
             rendered += 1

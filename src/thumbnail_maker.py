@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +25,7 @@ __all__ = [
     "THUMB_SIZE",
     "ThumbnailResult",
     "ThumbnailSpec",
+    "build_thumb_filename",
     "extract_best_frame",
     "is_night_spec",
     "load_thumbnail_specs",
@@ -50,6 +52,14 @@ class ThumbnailSpec:
     thumb_subtitle: str = ""
     duration_sec: int | None = None
     night_mode: bool = False
+    frame_sec: int | None = None
+    color_boost: float = 1.0
+
+
+def build_thumb_filename(thumb_title: str, video_id: str) -> str:
+    """Build a readable filename combining a short title slug and video ID."""
+    slug = re.sub(r"[^a-z0-9]+", "_", thumb_title.lower()).strip("_")[:40].strip("_")
+    return f"{slug}_{video_id}.jpg" if slug else f"{video_id}.jpg"
 
 
 @dataclass(frozen=True)
@@ -116,12 +126,23 @@ def _extract_candidates(source: str, work_dir: Path, timestamps: list[int]) -> l
     return frames
 
 
+def _extract_exact_frame(
+    source: str, work_dir: Path, frame_sec: int
+) -> Image.Image | None:
+    for sec in (max(0, frame_sec), max(0, frame_sec - 2), frame_sec + 2):
+        frame = _grab_frame_ffmpeg(source, sec, work_dir / f"exact_{sec}.jpg")
+        if frame is not None:
+            return frame
+    return None
+
+
 def extract_best_frame(
     video_id: str,
     work_dir: Path,
     *,
     duration_sec: int | None = None,
     night_mode: bool = False,
+    frame_sec: int | None = None,
     cookies_from_browser: str | None = None,
     cookies_file: Path | None = None,
 ) -> Image.Image:
@@ -133,6 +154,10 @@ def extract_best_frame(
         stream_url = _resolve_stream_url(
             vid, cookies_from_browser=cookies_from_browser, cookies_file=cookies_file
         )
+        if frame_sec is not None:
+            exact = _extract_exact_frame(stream_url, work_dir, frame_sec)
+            if exact is not None:
+                return exact
         frames = _extract_candidates(stream_url, work_dir, timestamps)
     except AudioFetchError as exc:
         logger.warning("Stream seek failed for %s: %s; trying video download", vid, exc)
@@ -144,6 +169,10 @@ def extract_best_frame(
             "--max-filesize", "80M", "--no-playlist", "-o", str(dl_path), build_watch_url(vid),
         ]
         _run_cmd(cmd, 120, f"yt-dlp fallback video {vid}")
+        if frame_sec is not None:
+            exact = _extract_exact_frame(str(dl_path), work_dir, frame_sec)
+            if exact is not None:
+                return exact
         frames = _extract_candidates(str(dl_path), work_dir, timestamps)
     if not frames:
         raise AudioFetchError(f"Could not extract any video frames for {vid}")
@@ -168,6 +197,10 @@ def load_thumbnail_specs(path: Path) -> list[ThumbnailSpec]:
         dur = int(raw_dur) if raw_dur is not None else None
         raw_night = item.get("night_mode")
         night = bool(raw_night) if raw_night is not None else is_night_spec(title, subtitle)
+        raw_sec = item.get("frame_sec")
+        frame_sec = int(raw_sec) if raw_sec is not None else None
+        raw_boost = item.get("color_boost")
+        color_boost = float(raw_boost) if raw_boost is not None else 1.0
         specs.append(
             ThumbnailSpec(
                 video_id=parse_video_id(vid),
@@ -175,6 +208,8 @@ def load_thumbnail_specs(path: Path) -> list[ThumbnailSpec]:
                 thumb_subtitle=subtitle,
                 duration_sec=dur,
                 night_mode=night,
+                frame_sec=frame_sec,
+                color_boost=color_boost,
             )
         )
     return specs
