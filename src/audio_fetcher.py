@@ -44,7 +44,12 @@ def _detect_js_runtime_args() -> list[str]:
     for runtime in JS_RUNTIMES:
         runtime_path = shutil.which(runtime)
         if runtime_path:
-            return ["--js-runtimes", f"{runtime}:{runtime_path}"]
+            return [
+                "--js-runtimes",
+                f"{runtime}:{runtime_path}",
+                "--remote-components",
+                "ejs:github",
+            ]
     return []
 
 
