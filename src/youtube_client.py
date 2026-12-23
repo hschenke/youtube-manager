@@ -48,6 +48,10 @@ class YouTubeClient:
             self._service = youtube_auth.build_youtube_service(creds)
         return self._service
 
+    def get_service(self) -> Any:
+        """Return the authenticated YouTube Data API v3 resource."""
+        return self._get_service()
+
     def authenticate(self, force_reauth: bool = False) -> ChannelInfo:
         """Authorize via OAuth2 if needed and verify access by reading the channel."""
         if force_reauth:

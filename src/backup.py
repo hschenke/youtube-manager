@@ -19,9 +19,11 @@ DEFAULT_DAILY_QUOTA = 10_000
 QUOTA_COSTS: dict[str, int] = {
     "videos.list": 1,
     "playlistItems.list": 1,
+    "playlists.list": 1,
     "channels.list": 1,
     "videos.update": 50,
     "videos.delete": 50,
+    "playlists.update": 50,
     "playlistItems.insert": 50,
     "thumbnails.set": 50,
 }

@@ -17,6 +17,7 @@ from src.cli_commands import (
     handle_clean,
     handle_inventory,
 )
+from src.cli_media import add_media_parsers, handle_set_thumbnail, handle_update_playlist
 from src.cli_prune import add_prune_shorts_parser, handle_prune_shorts
 from src.exceptions import ValidationError, YouTubeManagerError
 from src.pipeline import apply_csv_updates, scan_local_files, scan_youtube_videos
@@ -50,6 +51,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_clean_parser(sub)
     add_prune_shorts_parser(sub)
     add_batch_update_parser(sub)
+    add_media_parsers(sub)
     _add_scan_parser(sub)
     _add_apply_parser(sub)
     return parser
@@ -188,6 +190,8 @@ def main(argv: list[str] | None = None) -> int:
         "clean": handle_clean,
         "prune-shorts": handle_prune_shorts,
         "batch-update": handle_batch_update,
+        "update-playlist": handle_update_playlist,
+        "set-thumbnail": handle_set_thumbnail,
         "scan": _handle_scan,
         "apply": _handle_apply,
     }
