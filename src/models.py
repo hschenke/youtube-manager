@@ -142,3 +142,13 @@ class CleanChange:
     def changed(self) -> bool:
         """Return True when either title or description differs."""
         return self.title_changed or self.description_changed
+
+
+@dataclass(frozen=True)
+class BatchUpdateItem:
+    """Requested title, description, and/or tags update for one video."""
+
+    video_id: str
+    title: str | None = None
+    description: str | None = None
+    tags: tuple[str, ...] | None = None

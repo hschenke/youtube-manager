@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 from src.audio_fetcher import check_ffmpeg_available, list_video_ids_from_source
 from src.backup import DEFAULT_BACKUP_DIR
+from src.cli_batch import add_batch_update_parser, handle_batch_update
 from src.cli_commands import (
     add_auth_parser,
     add_clean_parser,
@@ -47,6 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_inventory_parser(sub)
     add_clean_parser(sub)
     add_prune_shorts_parser(sub)
+    add_batch_update_parser(sub)
     _add_scan_parser(sub)
     _add_apply_parser(sub)
     return parser
@@ -178,20 +180,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     _configure_logging(args.verbose)
+    handlers = {
+        "auth": handle_auth,
+        "inventory": handle_inventory,
+        "clean": handle_clean,
+        "prune-shorts": handle_prune_shorts,
+        "batch-update": handle_batch_update,
+        "scan": _handle_scan,
+        "apply": _handle_apply,
+    }
     try:
-        if args.command == "auth":
-            return handle_auth(args)
-        if args.command == "inventory":
-            return handle_inventory(args)
-        if args.command == "clean":
-            return handle_clean(args)
-        if args.command == "prune-shorts":
-            return handle_prune_shorts(args)
-        if args.command == "scan":
-            return _handle_scan(args)
-        if args.command == "apply":
-            return _handle_apply(args)
-        return 1
+        handler = handlers.get(args.command)
+        return handler(args) if handler is not None else 1
     except YouTubeManagerError as exc:
         logger.error("Aborted: %s", exc)
         return 1

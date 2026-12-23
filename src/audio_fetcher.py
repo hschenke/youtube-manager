@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -20,15 +21,22 @@ MAX_FILESIZE = "50M"
 DEFAULT_OFFSETS_FRAC = (0.30, 0.65)
 FALLBACK_OFFSETS_SEC = [15, 45]
 JS_RUNTIMES = ("deno", "node", "bun")
+DOWNLOAD_STRATEGIES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("default-audio", ("-f", "bestaudio[filesize<50M]/bestaudio/best", "--retries", "3",
+                       "--fragment-retries", "3")),
+    ("hls-audio-fallback", ("-f", "bestaudio[protocol^=m3u8]/bestaudio[ext=m4a]/bestaudio/best",
+                            "--retries", "3", "--fragment-retries", "3")),
+    ("alt-client-fallback", ("--extractor-args", "youtube:player_client=tv,web_safari",
+                             "-f", "bestaudio[filesize<50M]/bestaudio/best", "--retries", "2",
+                             "--fragment-retries", "2")),
+)
 
 
 def check_ffmpeg_available() -> str:
     """Return ffmpeg executable path or raise AudioFetchError if missing."""
     ffmpeg_path = shutil.which("ffmpeg")
     if not ffmpeg_path:
-        raise AudioFetchError(
-            "ffmpeg not found on PATH. Install ffmpeg (e.g. winget install Gyan.FFmpeg)."
-        )
+        raise AudioFetchError("ffmpeg not found on PATH. Install ffmpeg.")
     return ffmpeg_path
 
 
@@ -41,16 +49,18 @@ def _detect_js_runtime_args() -> list[str]:
 
 
 def _yt_dlp_base_cmd(
-    cookies_from_browser: str | None = None,
-    cookies_file: Path | None = None,
+    cookies_from_browser: str | None = None, cookies_file: Path | None = None
 ) -> list[str]:
+    browser = cookies_from_browser or os.getenv("YT_COOKIES_FROM_BROWSER") or None
+    env_file = os.getenv("YT_COOKIES_FILE") or None
+    resolved = cookies_file or (Path(env_file) if not browser and env_file else None)
     cmd = [sys.executable, "-m", "yt_dlp", "--no-warnings", *_detect_js_runtime_args()]
-    if cookies_from_browser:
-        cmd.extend(["--cookies-from-browser", validate_browser_name(cookies_from_browser)])
-    elif cookies_file is not None:
-        if not cookies_file.is_file():
-            raise AudioFetchError(f"Cookies file not found: {cookies_file}")
-        cmd.extend(["--cookies", str(cookies_file)])
+    if browser:
+        cmd.extend(["--cookies-from-browser", validate_browser_name(browser)])
+    elif resolved is not None:
+        if not resolved.is_file():
+            raise AudioFetchError(f"Cookies file not found: {resolved}")
+        cmd.extend(["--cookies", str(resolved)])
     return cmd
 
 
@@ -127,24 +137,26 @@ def download_audio(
     cookies_from_browser: str | None = None,
     cookies_file: Path | None = None,
 ) -> Path:
-    """Download bounded audio stream for a video into work_dir."""
+    """Download bounded audio stream for a video using fallback strategies."""
     watch_url = build_watch_url(video_id)
-    cmd = [
-        *_yt_dlp_base_cmd(cookies_from_browser, cookies_file),
-        "-f",
-        "bestaudio[filesize<50M]/bestaudio/best",
-        "--max-filesize",
-        MAX_FILESIZE,
-        "--no-playlist",
-        "-o",
-        str(work_dir / f"{video_id}.%(ext)s"),
-        watch_url,
-    ]
-    _run_cmd(cmd, YT_DLP_TIMEOUT_SEC, f"yt-dlp download {video_id}")
-    matches = [p for p in work_dir.glob(f"{video_id}.*") if p.is_file() and p.suffix != ".part"]
-    if not matches:
-        raise AudioFetchError(f"No downloaded audio file found for {video_id}")
-    return ensure_safe_path(matches[0], work_dir)
+    base_cmd = _yt_dlp_base_cmd(cookies_from_browser, cookies_file)
+    last_error: AudioFetchError | None = None
+    for name, extra_args in DOWNLOAD_STRATEGIES:
+        for part in work_dir.glob(f"{video_id}.*.part"):
+            part.unlink(missing_ok=True)
+        cmd = [*base_cmd, *extra_args, "--max-filesize", MAX_FILESIZE, "--no-playlist",
+               "-o", str(work_dir / f"{video_id}.%(ext)s"), watch_url]
+        try:
+            _run_cmd(cmd, YT_DLP_TIMEOUT_SEC, f"yt-dlp download {video_id}")
+        except AudioFetchError as exc:
+            logger.warning("Download strategy '%s' failed for %s: %s", name, video_id, exc)
+            last_error = exc
+            continue
+        matches = [p for p in work_dir.glob(f"{video_id}.*") if p.is_file() and p.suffix != ".part"]
+        if matches:
+            return ensure_safe_path(matches[0], work_dir)
+        last_error = AudioFetchError(f"No downloaded audio file found for {video_id}")
+    raise last_error or AudioFetchError(f"All download strategies failed for {video_id}")
 
 
 def compute_sample_offsets(
@@ -171,24 +183,9 @@ def extract_clip(
     """Extract a mono 44.1 kHz MP3 snippet using ffmpeg."""
     ffmpeg_bin = check_ffmpeg_available()
     cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-ss",
-        str(max(0, start_sec)),
-        "-t",
-        str(max(1, duration_sec)),
-        "-i",
-        str(audio_path),
-        "-vn",
-        "-ac",
-        "1",
-        "-ar",
-        "44100",
-        "-b:a",
-        "128k",
+        ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", str(max(0, start_sec)), "-t", str(max(1, duration_sec)),
+        "-i", str(audio_path), "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k",
         str(output_path),
     ]
     _run_cmd(cmd, FFMPEG_TIMEOUT_SEC, "ffmpeg clip extraction")
