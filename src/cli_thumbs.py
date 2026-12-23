@@ -59,18 +59,31 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
             upload_rows.append({"video_id": spec.video_id, "image_path": str(out_path)})
             skipped += 1
             continue
-        logger.info("[%d/%d] Rendering %s (%s)", idx, len(specs), spec.video_id, spec.thumb_title)
+        mode_tag = " [NIGHT]" if spec.night_mode else ""
+        logger.info(
+            "[%d/%d] Rendering %s (%s)%s",
+            idx,
+            len(specs),
+            spec.video_id,
+            spec.thumb_title,
+            mode_tag,
+        )
         try:
             with tempfile.TemporaryDirectory(prefix="yt_thumb_") as tmp:
                 frame = extract_best_frame(
                     spec.video_id,
                     Path(tmp),
                     duration_sec=spec.duration_sec,
+                    night_mode=spec.night_mode,
                     cookies_from_browser=args.cookies_from_browser,
                     cookies_file=args.cookies,
                 )
             render_thumbnail(
-                frame, spec.thumb_title, out_path, subtitle=spec.thumb_subtitle
+                frame,
+                spec.thumb_title,
+                out_path,
+                subtitle=spec.thumb_subtitle,
+                night_mode=spec.night_mode,
             )
             upload_rows.append({"video_id": spec.video_id, "image_path": str(out_path)})
             rendered += 1
