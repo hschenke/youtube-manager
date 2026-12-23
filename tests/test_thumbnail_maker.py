@@ -1,11 +1,13 @@
 """Unit tests for frame scoring, grading, night mode, and thumbnail rendering."""
 
+import argparse
 import json
 from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw, ImageStat
-from src.exceptions import ValidationError
+from src import cli_thumbs
+from src.exceptions import AudioFetchError, ValidationError
 from src.thumbnail_maker import (
     MAX_THUMB_BYTES,
     THUMB_SIZE,
@@ -189,3 +191,71 @@ def test_load_thumbnail_specs_extended_fields(tmp_path: Path) -> None:
     assert specs[0].callout.end == (610, 430)
     assert specs[0].callout.label == "RUINS"
     assert specs[1].collage_secs == (20, 110, 190)
+
+
+def test_stage_cookies_copy_isolates_original(tmp_path: Path) -> None:
+    src_cookies = tmp_path / "cookies.txt"
+    original_content = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n"
+    src_cookies.write_text(original_content, encoding="utf-8")
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+
+    assert cli_thumbs._stage_cookies_copy(None, work_dir) is None
+    staged = cli_thumbs._stage_cookies_copy(src_cookies, work_dir)
+    assert staged is not None
+    assert staged != src_cookies
+    assert staged.read_text(encoding="utf-8") == original_content
+
+    staged.write_text("mutated", encoding="utf-8")
+    assert src_cookies.read_text(encoding="utf-8") == original_content
+
+    with pytest.raises(AudioFetchError, match="not found"):
+        cli_thumbs._stage_cookies_copy(tmp_path / "missing.txt", work_dir)
+
+
+def test_handle_make_thumbnails_delays_only_between_rendered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec_file = tmp_path / "specs.json"
+    out_dir = tmp_path / "thumbs"
+    out_dir.mkdir()
+    spec_file.write_text(
+        json.dumps(
+            [
+                {"video_id": "aaa111bbb22", "thumb_title": "FIRST"},
+                {"video_id": "ccc333ddd44", "thumb_title": "SECOND"},
+                {"video_id": "eee555fff66", "thumb_title": "THIRD"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    existing = out_dir / build_thumb_filename("FIRST", "aaa111bbb22")
+    existing.write_bytes(b"already-rendered")
+
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(cli_thumbs.time, "sleep", sleep_calls.append)
+    monkeypatch.setattr(
+        cli_thumbs,
+        "extract_best_frame",
+        lambda *_a, **_kw: Image.new("RGB", (64, 36), (10, 20, 30)),
+    )
+
+    def _fake_render(_frame: Image.Image, _title: str, out_path: Path, **_kw: object) -> Path:
+        out_path.write_bytes(b"img")
+        return out_path
+
+    monkeypatch.setattr(cli_thumbs, "render_thumbnail", _fake_render)
+
+    args = argparse.Namespace(
+        input=spec_file,
+        output_dir=out_dir,
+        limit=None,
+        resume=True,
+        delay=2.5,
+        export_upload_json=None,
+        cookies_from_browser=None,
+        cookies=None,
+    )
+    rc = cli_thumbs.handle_make_thumbnails(args)
+    assert rc == 0
+    assert sleep_calls == [2.5]

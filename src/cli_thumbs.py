@@ -3,12 +3,15 @@
 import argparse
 import json
 import logging
+import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from src.exceptions import AudioFetchError, ValidationError
 from src.thumbnail_maker import (
     DEFAULT_THUMBS_DIR,
+    ThumbnailSpec,
     build_thumb_filename,
     extract_best_frame,
     extract_collage_frames,
@@ -17,6 +20,59 @@ from src.thumbnail_maker import (
 )
 
 logger = logging.getLogger(__name__)
+DEFAULT_DELAY_SEC = 2.5
+
+
+def _stage_cookies_copy(cookies_file: Path | None, work_dir: Path) -> Path | None:
+    """Copy cookies file into work_dir so yt-dlp never mutates the original."""
+    if cookies_file is None:
+        return None
+    if not cookies_file.is_file():
+        raise AudioFetchError(f"Cookies file not found: {cookies_file}")
+    staged = work_dir / "cookies.txt"
+    shutil.copy2(cookies_file, staged)
+    return staged
+
+
+def _render_single_thumbnail(
+    spec: ThumbnailSpec,
+    out_path: Path,
+    cookies_from_browser: str | None,
+    cookies_file: Path | None,
+) -> None:
+    """Extract frame(s) using a staged cookies copy and render one thumbnail."""
+    with tempfile.TemporaryDirectory(prefix="yt_thumb_") as tmp:
+        work_dir = Path(tmp)
+        staged_cookies = _stage_cookies_copy(cookies_file, work_dir)
+        if spec.collage_secs:
+            frame = extract_collage_frames(
+                spec.video_id,
+                work_dir,
+                spec.collage_secs,
+                cookies_from_browser=cookies_from_browser,
+                cookies_file=staged_cookies,
+            )
+        else:
+            frame = extract_best_frame(
+                spec.video_id,
+                work_dir,
+                duration_sec=spec.duration_sec,
+                night_mode=spec.night_mode,
+                frame_sec=spec.frame_sec,
+                cookies_from_browser=cookies_from_browser,
+                cookies_file=staged_cookies,
+            )
+    render_thumbnail(
+        frame,
+        spec.thumb_title,
+        out_path,
+        subtitle=spec.thumb_subtitle,
+        night_mode=spec.night_mode,
+        color_boost=spec.color_boost,
+        style=spec.style,
+        video_id=spec.video_id,
+        callout=spec.callout,
+    )
 
 
 def add_thumbs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -33,6 +89,12 @@ def add_thumbs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         "--resume", action="store_true", help="Skip videos whose thumbnail already exists"
     )
     th_p.add_argument(
+        "--delay",
+        type=float,
+        default=DEFAULT_DELAY_SEC,
+        help="Seconds to pause between rendered videos",
+    )
+    th_p.add_argument(
         "--export-upload-json",
         type=Path,
         default=None,
@@ -44,6 +106,9 @@ def add_thumbs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
 
 def handle_make_thumbnails(args: argparse.Namespace) -> int:
     """Render thumbnails for specs from JSON into output_dir."""
+    delay = float(getattr(args, "delay", DEFAULT_DELAY_SEC))
+    if delay < 0:
+        raise ValidationError("--delay must be >= 0")
     specs = load_thumbnail_specs(args.input)
     if args.limit is not None:
         if args.limit < 1:
@@ -53,6 +118,7 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
     rendered = 0
     skipped = 0
     failed = 0
+    had_network_call = False
     upload_rows: list[dict[str, str]] = []
     for idx, spec in enumerate(specs, start=1):
         out_path = args.output_dir / build_thumb_filename(spec.thumb_title, spec.video_id)
@@ -61,6 +127,9 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
             upload_rows.append({"video_id": spec.video_id, "image_path": str(out_path)})
             skipped += 1
             continue
+        if had_network_call and delay > 0:
+            time.sleep(delay)
+        had_network_call = True
         mode_tag = " [NIGHT]" if spec.night_mode else ""
         logger.info(
             "[%d/%d] Rendering %s (%s)%s",
@@ -71,36 +140,7 @@ def handle_make_thumbnails(args: argparse.Namespace) -> int:
             mode_tag,
         )
         try:
-            with tempfile.TemporaryDirectory(prefix="yt_thumb_") as tmp:
-                if spec.collage_secs:
-                    frame = extract_collage_frames(
-                        spec.video_id,
-                        Path(tmp),
-                        spec.collage_secs,
-                        cookies_from_browser=args.cookies_from_browser,
-                        cookies_file=args.cookies,
-                    )
-                else:
-                    frame = extract_best_frame(
-                        spec.video_id,
-                        Path(tmp),
-                        duration_sec=spec.duration_sec,
-                        night_mode=spec.night_mode,
-                        frame_sec=spec.frame_sec,
-                        cookies_from_browser=args.cookies_from_browser,
-                        cookies_file=args.cookies,
-                    )
-            render_thumbnail(
-                frame,
-                spec.thumb_title,
-                out_path,
-                subtitle=spec.thumb_subtitle,
-                night_mode=spec.night_mode,
-                color_boost=spec.color_boost,
-                style=spec.style,
-                video_id=spec.video_id,
-                callout=spec.callout,
-            )
+            _render_single_thumbnail(spec, out_path, args.cookies_from_browser, args.cookies)
             upload_rows.append({"video_id": spec.video_id, "image_path": str(out_path)})
             rendered += 1
             logger.info("Saved %s (%d KB)", out_path, out_path.stat().st_size // 1024)
