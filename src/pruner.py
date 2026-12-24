@@ -7,7 +7,7 @@ from typing import Any
 from src.audio_fetcher import list_video_ids_from_source
 from src.backup import DEFAULT_BACKUP_DIR, create_snippet_backup, estimate_quota
 from src.exceptions import ValidationError, YouTubeManagerError
-from src.inventory import filter_videos
+from src.inventory import filter_videos, parse_channel_video
 from src.models import ApplySummary, ChannelVideo
 from src.validators import build_channel_shorts_url
 from src.youtube_client import YouTubeClient
@@ -21,6 +21,33 @@ def fetch_official_short_ids(channel_id: str) -> set[str]:
     ids = list_video_ids_from_source(url, limit=None)
     logger.info("Fetched %d official Short IDs from %s", len(ids), url)
     return set(ids)
+
+
+def hydrate_missing_shorts(
+    videos: list[ChannelVideo],
+    short_ids: set[str],
+    yt_client: YouTubeClient | None,
+) -> list[ChannelVideo]:
+    """Fetch official Shorts missing from the channel uploads playlist via videos.list."""
+    known_ids = {video.video_id for video in videos if video.video_id}
+    missing = sorted(short_ids - known_ids)
+    if not missing:
+        return videos
+    if yt_client is None:
+        logger.warning(
+            "%d official Short IDs missing from inventory; "
+            "cannot hydrate without YouTubeClient",
+            len(missing),
+        )
+        return videos
+    raw_items = yt_client.get_videos_batch(missing)
+    hydrated = [parse_channel_video(item) for item in raw_items]
+    logger.info(
+        "Hydrated %d/%d official Shorts missing from uploads playlist",
+        len(hydrated),
+        len(missing),
+    )
+    return [*videos, *hydrated]
 
 
 def find_low_view_shorts(

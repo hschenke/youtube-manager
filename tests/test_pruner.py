@@ -9,7 +9,7 @@ from src import cli, cli_prune
 from src.exceptions import ValidationError, YouTubeApiError
 from src.inventory import load_inventory_channel_id, write_inventory_json
 from src.models import ChannelInfo, ChannelVideo
-from src.pruner import execute_prune, find_low_view_shorts
+from src.pruner import execute_prune, find_low_view_shorts, hydrate_missing_shorts
 from src.validators import build_channel_shorts_url, parse_channel_id
 
 
@@ -100,3 +100,43 @@ def test_cli_prune_shorts_from_inventory_dry_run(tmp_path: Path, monkeypatch) ->
     monkeypatch.setattr(cli_prune, "fetch_official_short_ids", lambda cid: {"short_low_1"})
     exit_code = cli.main(["prune-shorts", "--from-inventory", str(inv_path), "--max-views", "99"])
     assert exit_code == 0
+
+
+def test_hydrate_missing_shorts_behavior() -> None:
+    existing = _video("short_a", 50)
+
+    class _NoCallClient:
+        def get_videos_batch(self, video_ids: list[str]) -> list[dict[str, Any]]:
+            raise AssertionError("Should not be called when no IDs are missing")
+
+    assert hydrate_missing_shorts([existing], {"short_a"}, _NoCallClient()) == [existing]
+
+    assert hydrate_missing_shorts([existing], {"short_a", "short_miss"}, None) == [existing]
+
+    class _HydrateClient:
+        def __init__(self) -> None:
+            self.requested: list[str] = []
+
+        def get_videos_batch(self, video_ids: list[str]) -> list[dict[str, Any]]:
+            self.requested.extend(video_ids)
+            return [
+                {
+                    "id": "short_miss",
+                    "snippet": {
+                        "title": "Missing Short",
+                        "description": "",
+                        "publishedAt": "2025-02-01T00:00:00Z",
+                        "categoryId": "22",
+                    },
+                    "contentDetails": {"duration": "PT16S"},
+                    "status": {"privacyStatus": "public"},
+                    "statistics": {"viewCount": "12"},
+                }
+            ]
+
+    client = _HydrateClient()
+    hydrated = hydrate_missing_shorts([existing], {"short_a", "short_miss"}, client)
+    assert client.requested == ["short_miss"]
+    assert [v.video_id for v in hydrated] == ["short_a", "short_miss"]
+    targets = find_low_view_shorts(hydrated, {"short_a", "short_miss"}, max_views=99)
+    assert [v.video_id for v in targets] == ["short_miss", "short_a"]

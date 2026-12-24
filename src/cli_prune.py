@@ -7,7 +7,12 @@ from pathlib import Path
 from src.backup import DEFAULT_BACKUP_DIR
 from src.exceptions import ValidationError
 from src.inventory import load_inventory_channel_id, load_inventory_json
-from src.pruner import execute_prune, fetch_official_short_ids, find_low_view_shorts
+from src.pruner import (
+    execute_prune,
+    fetch_official_short_ids,
+    find_low_view_shorts,
+    hydrate_missing_shorts,
+)
 from src.youtube_client import YouTubeClient
 
 logger = logging.getLogger(__name__)
@@ -63,13 +68,14 @@ def handle_prune_shorts(args: argparse.Namespace) -> int:
     if not channel_id:
         raise ValidationError("Could not determine channel ID. Pass --channel-id explicitly.")
     short_ids = fetch_official_short_ids(channel_id)
+    if args.execute and client is None:
+        client = YouTubeClient(client_secrets_path=args.client_secrets, token_path=args.token_file)
+    videos = hydrate_missing_shorts(videos, short_ids, client)
     targets = find_low_view_shorts(
         videos, short_ids, max_views=args.max_views, privacy=args.privacy
     )
     if args.limit is not None and args.limit >= 0:
         targets = targets[: args.limit]
-    if args.execute and client is None:
-        client = YouTubeClient(client_secrets_path=args.client_secrets, token_path=args.token_file)
     summary = execute_prune(targets, client, execute=args.execute, backup_dir=args.backup_dir)
     mode = "EXECUTE" if args.execute else "DRY-RUN"
     logger.info(
