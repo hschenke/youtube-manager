@@ -17,7 +17,12 @@ from src.cli_commands import (
     handle_clean,
     handle_inventory,
 )
-from src.cli_media import add_media_parsers, handle_set_thumbnail, handle_update_playlist
+from src.cli_media import (
+    add_media_parsers,
+    handle_add_to_playlist,
+    handle_set_thumbnail,
+    handle_update_playlist,
+)
 from src.cli_prune import add_prune_shorts_parser, handle_prune_shorts
 from src.cli_thumbs import add_thumbs_parser, handle_make_thumbnails
 from src.exceptions import ValidationError, YouTubeManagerError
@@ -193,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         "prune-shorts": handle_prune_shorts,
         "batch-update": handle_batch_update,
         "update-playlist": handle_update_playlist,
+        "add-to-playlist": handle_add_to_playlist,
         "set-thumbnail": handle_set_thumbnail,
         "make-thumbnails": handle_make_thumbnails,
         "scan": _handle_scan,
