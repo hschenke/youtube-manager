@@ -67,7 +67,7 @@ Or scan a playlist / channel (default limit 10; skips videos that already have a
 
 ```powershell
 .venv\Scripts\youtube-manager.exe scan --playlist PLD8tbuzegHUjZOJBlK5LtLlF6GzSYbbnQ --limit 10 --output music_matches.csv
-.venv\Scripts\youtube-manager.exe scan --channel @holgithegreat --limit 25 --output music_matches.csv
+.venv\Scripts\youtube-manager.exe scan --channel @SkyAndWaves --limit 25 --output music_matches.csv
 ```
 
 To include your own private or unlisted videos, pass browser cookies (e.g. `chrome`, `edge`, `firefox`):
