@@ -1,6 +1,7 @@
 """Pure Pillow frame scoring, color grading, and high-CTR thumbnail rendering."""
 
 import math
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFile, ImageFilter, ImageOps, ImageStat
@@ -159,6 +160,7 @@ def render_thumbnail(
     style: str = "",
     video_id: str = "",
     callout: CalloutArrow | None = None,
+    text_align: str = "left",
 ) -> Path:
     """Render a high-CTR 1280x720 YouTube thumbnail JPEG under 2 MB."""
     preset = pick_style_for_spec(
@@ -169,14 +171,28 @@ def render_thumbnail(
         canvas = draw_callout_arrow(canvas, callout)
     clean_title = title.strip().upper()
     clean_sub = subtitle.strip().upper()
-    max_width = THUMB_SIZE[0] - HEADLINE_X - BADGE_RESERVE_PX
-    title_font = fit_headline_font(ImageDraw.Draw(canvas), clean_title, max_width, preset)
+    clean_badge = badge.strip().upper()
+    if clean_badge == "4K" and re.search(r"\b4K\b", f"{clean_title} {clean_sub}"):
+        clean_badge = ""
+    align = "right" if text_align.strip().lower() == "right" else "left"
+    max_width = THUMB_SIZE[0] - HEADLINE_X - (BADGE_RESERVE_PX if clean_badge else HEADLINE_X)
+    probe = ImageDraw.Draw(canvas)
+    title_font = fit_headline_font(probe, clean_title, max_width, preset)
+    if align == "right":
+        bbox = probe.textbbox((0, 0), clean_title, font=title_font, stroke_width=6)
+        anchor_x = THUMB_SIZE[0] - HEADLINE_X
+        headline_x = anchor_x - (bbox[2] - bbox[0])
+        badge_side = "left"
+    else:
+        anchor_x = HEADLINE_X
+        headline_x = HEADLINE_X
+        badge_side = "right"
     canvas, headline_bottom = draw_headline(
-        canvas, clean_title, title_font, HEADLINE_X, HEADLINE_TOP_Y, preset
+        canvas, clean_title, title_font, headline_x, HEADLINE_TOP_Y, preset
     )
     draw = ImageDraw.Draw(canvas)
     if clean_sub:
-        draw_subtitle_pill(draw, clean_sub, HEADLINE_X, headline_bottom + 14, preset)
-    if badge:
-        draw_badge(draw, badge.strip().upper(), preset)
+        draw_subtitle_pill(draw, clean_sub, anchor_x, headline_bottom + 14, preset, align=align)
+    if clean_badge:
+        draw_badge(draw, clean_badge, preset, side=badge_side)
     return _save_jpeg_under_limit(canvas.convert("RGB"), output_path)

@@ -72,6 +72,7 @@ def _render_single_thumbnail(
         style=spec.style,
         video_id=spec.video_id,
         callout=spec.callout,
+        text_align=spec.text_align,
     )
 
 

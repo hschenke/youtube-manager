@@ -108,9 +108,35 @@ STYLE_PRESETS: dict[str, StylePreset] = {
         pill_text_rgb=(255, 255, 255),
         badge_accent_rgb=(255, 110, 180),
     ),
+    "coral_breeze": StylePreset(
+        name="coral_breeze",
+        headline_fonts=(_SEGOE_BLK, _IMPACT, _ARIAL_BOLD),
+        subtitle_fonts=_SUB_FONTS,
+        headline_rgb=(255, 128, 102),
+        pill_fill_rgb=(12, 34, 58),
+        pill_text_rgb=(255, 255, 255),
+        badge_accent_rgb=(255, 128, 102),
+    ),
+    "sky_bold": StylePreset(
+        name="sky_bold",
+        headline_fonts=(_IMPACT, _SEGOE_BLK, _ARIAL_BOLD),
+        subtitle_fonts=_SUB_FONTS,
+        headline_rgb=(125, 232, 255),
+        pill_fill_rgb=(255, 255, 255),
+        pill_text_rgb=(10, 22, 38),
+        badge_accent_rgb=(125, 232, 255),
+    ),
 }
 
-_DAY_ROTATION = ("gold_cinema", "sunset_amber", "ocean_cyan", "action_italic", "emerald_nature")
+_DAY_ROTATION = (
+    "gold_cinema",
+    "sunset_amber",
+    "ocean_cyan",
+    "action_italic",
+    "emerald_nature",
+    "coral_breeze",
+    "sky_bold",
+)
 _THEME_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("neon_night", ("night", "firework", "pink", "neon", "midnight", "new year", "silvester")),
     ("sunset_amber", ("sunset", "sunrise", "dune", "desert", "golden", "glow")),
@@ -193,29 +219,45 @@ def draw_headline(
 
 
 def draw_subtitle_pill(
-    draw: ImageDraw.ImageDraw, text: str, x: int, top_y: int, preset: StylePreset
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    x: int,
+    top_y: int,
+    preset: StylePreset,
+    *,
+    align: str = "left",
 ) -> None:
-    """Draw a rounded subtitle pill using preset colors."""
+    """Draw a rounded subtitle pill anchored on its left or right edge."""
     font = load_font(preset.subtitle_fonts, 30)
     bbox = draw.textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
     pad_x, pad_y = 18, 9
-    rect = [x, top_y, x + tw + 2 * pad_x, top_y + th + 2 * pad_y]
+    box_w = tw + 2 * pad_x
+    x1 = (x - box_w) if align == "right" else x
+    rect = [x1, top_y, x1 + box_w, top_y + th + 2 * pad_y]
     shadow_rect = [rect[0] + 3, rect[1] + 4, rect[2] + 3, rect[3] + 4]
     draw.rounded_rectangle(shadow_rect, radius=10, fill=(0, 0, 0, 155))
     draw.rounded_rectangle(rect, radius=10, fill=(*preset.pill_fill_rgb, 248))
-    pos = (x + pad_x - bbox[0], top_y + pad_y - bbox[1])
+    pos = (x1 + pad_x - bbox[0], top_y + pad_y - bbox[1])
     draw.text(pos, text, font=font, fill=preset.pill_text_rgb)
 
 
-def draw_badge(draw: ImageDraw.ImageDraw, badge: str, preset: StylePreset) -> None:
-    """Draw top-right 4K badge accented with the preset color."""
+def draw_badge(
+    draw: ImageDraw.ImageDraw, badge: str, preset: StylePreset, *, side: str = "right"
+) -> None:
+    """Draw top-corner 4K badge on the right or left accented with the preset color."""
     font = load_font(preset.headline_fonts, 32)
     bbox = draw.textbbox((0, 0), badge, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
     pad_x, pad_y = 18, 9
-    x2, y1 = THUMB_SIZE[0] - 36, 32
-    x1, y2 = x2 - tw - 2 * pad_x, y1 + th + 2 * pad_y
+    box_w = tw + 2 * pad_x
+    y1 = 32
+    if side == "left":
+        x1, x2 = 36, 36 + box_w
+    else:
+        x2 = THUMB_SIZE[0] - 36
+        x1 = x2 - box_w
+    y2 = y1 + th + 2 * pad_y
     draw.rounded_rectangle(
         [x1, y1, x2, y2],
         radius=12,

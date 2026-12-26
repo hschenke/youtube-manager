@@ -259,3 +259,58 @@ def test_handle_make_thumbnails_delays_only_between_rendered(
     rc = cli_thumbs.handle_make_thumbnails(args)
     assert rc == 0
     assert sleep_calls == [2.5]
+
+
+def test_render_thumbnail_right_align_and_4k_dedup(tmp_path: Path) -> None:
+    uniform = Image.new("RGB", (1280, 720), (30, 90, 140))
+    out_right = tmp_path / "right.jpg"
+    render_thumbnail(
+        uniform,
+        "MALLORCA",
+        out_right,
+        subtitle="32 MIN",
+        style="gold_cinema",
+        text_align="right",
+    )
+    with Image.open(out_right) as img:
+        left_corner = img.crop((20, 20, 190, 110))
+        right_half = img.crop((760, 20, 1250, 210))
+        assert ImageStat.Stat(left_corner).stddev[0] > 15.0
+        assert ImageStat.Stat(right_half).stddev[0] > 25.0
+
+    out_dedup = tmp_path / "dedup.jpg"
+    render_thumbnail(
+        uniform,
+        "AUSTRALIA 4K",
+        out_dedup,
+        subtitle="ORIGINAL SPEED",
+        style="ocean_cyan",
+        text_align="left",
+    )
+    with Image.open(out_dedup) as img:
+        right_badge_area = img.crop((1080, 20, 1265, 115))
+        assert ImageStat.Stat(right_badge_area).stddev[0] < 12.0
+
+
+def test_load_thumbnail_specs_text_align_validation(tmp_path: Path) -> None:
+    valid = tmp_path / "align_ok.json"
+    valid.write_text(
+        json.dumps(
+            [
+                {"video_id": "aaa111bbb22", "thumb_title": "LEFT"},
+                {"video_id": "ccc333ddd44", "thumb_title": "RIGHT", "text_align": "right"},
+                {"video_id": "eee555fff66", "thumb_title": "EXPLICIT", "text_align": "left"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    specs = load_thumbnail_specs(valid)
+    assert [s.text_align for s in specs] == ["left", "right", "left"]
+
+    invalid = tmp_path / "align_bad.json"
+    invalid.write_text(
+        json.dumps([{"video_id": "aaa111bbb22", "thumb_title": "BAD", "text_align": "center"}]),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError, match="text_align"):
+        load_thumbnail_specs(invalid)

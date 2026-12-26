@@ -53,6 +53,7 @@ class ThumbnailSpec:
     style: str = ""
     collage_secs: tuple[int, ...] = ()
     callout: CalloutArrow | None = None
+    text_align: str = "left"
 
 
 def build_thumb_filename(thumb_title: str, video_id: str) -> str:
@@ -242,6 +243,11 @@ def load_thumbnail_specs(path: Path) -> list[ThumbnailSpec]:
         raw_dur, raw_night = item.get("duration_sec"), item.get("night_mode")
         raw_sec, raw_boost = item.get("frame_sec"), item.get("color_boost")
         raw_collage = item.get("collage_secs") or []
+        raw_align = str(item.get("text_align") or "").strip().lower()
+        if raw_align not in ("", "left", "right"):
+            raise ValidationError(
+                f"Spec row {idx} text_align must be 'left' or 'right', got '{raw_align}'."
+            )
         night = bool(raw_night) if raw_night is not None else is_night_spec(title, subtitle)
         specs.append(
             ThumbnailSpec(
@@ -255,6 +261,7 @@ def load_thumbnail_specs(path: Path) -> list[ThumbnailSpec]:
                 style=str(item.get("style") or "").strip(),
                 collage_secs=tuple(int(sec) for sec in raw_collage),
                 callout=_parse_callout(item.get("callout"), idx),
+                text_align=raw_align or "left",
             )
         )
     return specs
